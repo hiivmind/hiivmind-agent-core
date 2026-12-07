@@ -53,7 +53,7 @@ async def test_a_fragment_resumes_inside_its_running_node_with_its_values(script
     assert died.returncode != 0 and list(scripts.glob("count.*.progress.json")), died.stderr[-2000:]   # it ended in `count`
     assert (run / "checkpoints.sqlite").exists()
 
-    async with agent_core.open(INSTANCE, backend="langgraph", runs=tmp_path / "runs") as harness:
+    async with agent_core.open(INSTANCE, backend="langgraph", runs=tmp_path / "runs", params={"MODEL": f"script:{scripts}"}) as harness:
         result = await harness.sequences.resume(RUN_ID)
         events = harness.events.record()
     assert (result.end, result.facts["total"]) == ("done", 1)
@@ -86,7 +86,8 @@ async def test_a_resume_continues_the_second_run_of_an_item_and_does_not_enter_t
     )
     assert died.returncode != 0 and len(list(scripts.glob("lookup.*.progress.json"))) == 2, died.stderr[-2000:]   # both runs reached the model
 
-    async with agent_core.open(INSTANCE, backend="langgraph", runs=tmp_path / "runs") as harness:
+    resumed = {"MODEL": f"script:{scripts}", "MAX_RETRIES": "0"}   # params: settings capture the environment once
+    async with agent_core.open(INSTANCE, backend="langgraph", runs=tmp_path / "runs", params=resumed) as harness:
         result = await harness.sequences.resume(run_id)
         events = harness.events.record()
     # entering the first run again would have played its crash step: its conversation has a refusal and a crash behind it

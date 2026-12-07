@@ -182,10 +182,9 @@ async def test_a_list_computed_by_a_tool_is_a_step_of_the_fragment(harness):   #
 
 @pytest.mark.feature("F16", "F12")   # a refusal needs a model: skipped where F12 is not built
 async def test_an_item_the_provider_refused_is_run_once_more_from_a_fresh_context_inside_a_fragment(harness, monkeypatch):   # RTY-2, RTY-3
-    monkeypatch.setenv("AGENT_CORE_LANGGRAPH_MAX_RETRIES", "0")   # the refusal reaches the fan-out at once
     monkeypatch.setattr("agent_core.backends.langgraph.fragments.RETRY_PAUSE", 0)
     refused_once = [[["lookup_revision", {}]], {"raise": "passes", "once": True}, [["exit", {"outcome": "done", "outputs": {}}]]]
-    h = harness({"lookup": refused_once, "count": COUNT})
+    h = harness({"lookup": refused_once, "count": COUNT}, params={"MAX_RETRIES": "0"})   # the refusal reaches the fan-out at once
     result = await h.sequences.run("pairs", {"names": ["alpha"]})
     assert (result.end, result.facts["revisions"], result.facts["revisions_failures"]) == ("done", [{"revision": "r1"}], [])
     sent = [e for e in h.events.record() if isinstance(e, ModelRequested)]

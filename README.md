@@ -84,7 +84,7 @@ uv sync    # the core, the test tools and the shell server
 
 | Value | Meaning |
 |---|---|
-| `env` (default) | the provider's key from the environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) |
+| `env` (default) | the provider's key setting, `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` (also read as `AGENT_CORE_LANGGRAPH_ANTHROPIC_API_KEY` or `AGENT_CORE_LANGGRAPH_OPENAI_API_KEY`), from a settings file, a `--param` or the environment. Without it the run stops before it starts. |
 | `account` | OpenAI only: the ChatGPT plan of the account signed in with [`mountainash-auth-openai`](https://github.com/mountainash-io/mountainash-auth-openai), for the application `hiivmind-agent-core` |
 
 Sign in once, in a browser; the token is refreshed without a person after that:
@@ -115,6 +115,24 @@ The `openai` extra takes `mountainash-auth-openai` and `mountainash-auth-client`
 - **A corpus job** (hiivmind-corpus-agent, `status` on a scratch clone of the Polars corpus, `PUSH=false`, `--no-ask`; the `openai` extra installed into its environment by hand, as its own dependency takes `agent-core[langgraph,anthropic]`): run `status-20261120T214748Z-c2dc7b` ended `done`, exit 0, with 4 model calls. Step `status` → `stale`: source `polars` `behind`, `stale_count` 37, `refresh_needed` true. The clone was unchanged.
 - **Two route facts were found by these runs** and are in `ROUTE` of `mountainash-auth-openai`: a system message is refused (`400 System messages are not allowed`), and a tool sent without `strict` is strict, so the model filled both `head` and `tail` of the filesystem server's `read_text_file` and the server refused the call.
 - **Not yet run: a job a day later with no sign-in in between**, showing the token refreshed without a person (deferred by the owner, 2026-11-21). The access token held at 2026-11-20T23:51Z expires at 2026-11-21T00:51:43Z, so a run after that must refresh it.
+
+## Settings
+
+A harness has one settings recipe, a mountainash-settings `SettingsParameters`. It holds:
+- the files `instance.yaml` lists under `settings.files`;
+- each `--settings` file (YAML, TOML, JSON or `.env`);
+- each `--param`.
+
+The instance's settings class and the backend's are each retrieved from it with `get_settings`. Each class takes its env prefix from its own `model_config`, and only the values it declares; a `--param` that no class takes is refused. A live session needs nothing exported:
+
+```bash
+$ cat ~/.config/agent-core/live.env
+AGENT_CORE_LANGGRAPH_MODEL=anthropic:claude-sonnet-5-5
+ANTHROPIC_API_KEY=sk-ant-...
+$ agent-core run instance.yaml update-sources --settings config/polars.yaml --settings ~/.config/agent-core/live.env
+```
+
+A value loaded from a file or the environment is read once per process and stays as loaded for the run or session. A value a settings class derives from others (`init_setting_from_template` in its `post_init`) is recomputed when retrieved with `reinitialise=True`. Each run and session keeps its recipe in `runs/<id>/settings.json`: its files and each param that is not a secret. `--resume <id>` uses it, with any `--settings` or `--param` given then layered on top. A secret given by `--param` is not kept, so it must be given again on resume.
 
 ## `agent-core job`
 

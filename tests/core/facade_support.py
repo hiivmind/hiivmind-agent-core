@@ -9,6 +9,11 @@ from agent_core.contracts.policy import CallResult, merge
 from agent_core.contracts.unit import Unit, UnitResult
 from agent_core.contracts.values import ModelResponse, ToolCall, Usage
 from agent_core.helpers.mcp import McpServers
+from mountainash_settings import MountainAshBaseSettings
+
+
+class NoSettings(MountainAshBaseSettings):
+    """The settings class of a test backend that needs none (REG-5: a backend declares one)."""
 
 
 class Watched(McpServers):

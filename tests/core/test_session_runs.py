@@ -54,10 +54,10 @@ async def session(tmp_path, monkeypatch):
         directory.mkdir()
         for node, steps in scripts.items():
             (directory / f"{node}.json").write_text(json.dumps(steps))
-        monkeypatch.setenv("AGENT_CORE_SCRIPTED_SCRIPTS", str(directory))
-        monkeypatch.setenv("AGENT_CORE_LANGGRAPH_MODEL", f"script:{directory}")
         person = ScriptedPerson(replies)
-        harness = agent_core.open(CONFORMANCE / "instance" / "instance.yaml", backend=backend, runs=tmp_path / "runs", person=person)
+        params = {"SCRIPTS": str(directory), "MODEL": f"script:{directory}"}   # params: settings capture the environment once
+        harness = agent_core.open(CONFORMANCE / "instance" / "instance.yaml", backend=backend, runs=tmp_path / "runs", person=person,
+                                  params=params)
         opened.append(harness)
         return Opened(harness, SessionPort(new_state(), FileStore(tmp_path / "runs"), "session-test", person), person)
 

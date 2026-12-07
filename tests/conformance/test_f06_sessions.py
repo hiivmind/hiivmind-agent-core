@@ -83,11 +83,10 @@ async def test_a_session_saved_between_units_resumes_on_the_other_backend(harnes
     directory.mkdir()
     for node, steps in scripts.items():
         (directory / f"{node}.json").write_text(json.dumps(steps))
-    monkeypatch.setenv("AGENT_CORE_SCRIPTED_SCRIPTS" if other == "scripted" else "AGENT_CORE_LANGGRAPH_MODEL",
-                       str(directory) if other == "scripted" else f"script:{directory}")
-    left = await harness(scripts, backend=other, person=ScriptedPerson([None])).sessions.start("record")
+    there = {"SCRIPTS": str(directory)} if other == "scripted" else {"MODEL": f"script:{directory}"}   # the other backend's scripts
+    left = await harness(scripts, backend=other, person=ScriptedPerson([None]), params=there).sessions.start("record")
     assert left.state == "waiting"   # saved at the person's turn after `record` ended
-    h = harness(scripts, person=ScriptedPerson(["thanks", None]))
+    h = harness(scripts, person=ScriptedPerson(["thanks", None]), params=there)
     resumed = await h.sessions.resume(left.session_id)
     assert [e.label for e in h.events.record() if isinstance(e, ModelRequested)] == ["@routing#1"]
     assert resumed.facts == {"note": "n"}

@@ -232,8 +232,8 @@ def opened(tmp_path, monkeypatch):
         scripts_dir.mkdir()
         for name, steps in scripts.items():
             (scripts_dir / f"{name}.json").write_text(json.dumps(steps))
-        monkeypatch.setenv("AGENT_CORE_LANGGRAPH_MODEL", f"script:{scripts_dir}")
-        return agent_core.open(root / "instance.yaml", backend="langgraph", runs=tmp_path / "runs")
+        return agent_core.open(root / "instance.yaml", backend="langgraph", runs=tmp_path / "runs",
+                               params={"MODEL": f"script:{scripts_dir}"})
 
     return make
 

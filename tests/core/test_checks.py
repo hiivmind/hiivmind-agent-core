@@ -9,7 +9,7 @@ from agent_core.contracts.errors import ToolError, ToolServerError
 from agent_core.contracts.loading import load_module
 from agent_core.contracts.topology import Check
 from agent_core.core.checks import CheckError, unknown_inputs, unmet_check
-from agent_core.core.settings import load_settings
+from agent_core.core.settings import build_recipe, instance_class, retrieve
 from agent_core.core.templates import render
 
 
@@ -45,7 +45,7 @@ class Port:
 
 @pytest.fixture
 def settings(instance):
-    return load_settings(instance, [instance.root / "config" / "alpha.yaml"])
+    return retrieve(build_recipe(instance, [instance.root / "config" / "alpha.yaml"], {}), instance_class(instance))
 
 
 @pytest.fixture

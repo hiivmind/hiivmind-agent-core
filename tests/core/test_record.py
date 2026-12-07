@@ -78,12 +78,8 @@ def test_a_failed_result_is_kept_as_the_node_with_what_the_result_said():  # JOB
 
 
 def test_a_secret_setting_is_not_written_in_the_params():
-    class Settings:
-        TOKEN = SecretStr("hunter2")
-        NAME = "alpha"
-
-    assert masked({"TOKEN": "hunter2", "NAME": "zeta"}, Settings()) == {"TOKEN": "********", "NAME": "zeta"}
-    assert masked({"NAME": "zeta"}, None) == {"NAME": "zeta"}
+    assert masked({"TOKEN": "hunter2", "NAME": "zeta"}, {"TOKEN"}) == {"TOKEN": "********", "NAME": "zeta"}
+    assert masked({"NAME": "zeta"}, ()) == {"NAME": "zeta"}
 
 
 def record(**given):

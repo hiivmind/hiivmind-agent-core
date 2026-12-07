@@ -4,6 +4,8 @@ import posixpath
 import re
 from collections.abc import Mapping
 
+from mountainash_settings import MountainAshBaseSettings
+
 from agent_core.contracts.resources import ResourceSource
 
 PLACEHOLDER = re.compile(r"\{\{\s*(settings|input|session|node)\.([\w-]+)\s*\}\}")
@@ -33,8 +35,10 @@ def render(
     def fill(match: re.Match, where: str) -> str:
         kind, name = match.groups()
         if kind == "settings":
-            value = getattr(settings, name, None) if not name.startswith("_") else None
-            if value is None or callable(value):
+            fields = type(settings).model_fields if settings is not None else {}
+            declared = name in fields and name not in MountainAshBaseSettings.model_fields   # SET-15
+            value = getattr(settings, name, None) if declared else None
+            if value is None:
                 raise TemplateError(f"unknown placeholder {{{{settings.{name}}}}} in {where}")
             return str(value)
         source, absent = filled[kind]

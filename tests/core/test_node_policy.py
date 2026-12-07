@@ -14,7 +14,7 @@ from agent_core.contracts.person import Question
 from agent_core.contracts.policy import NodeState, merge
 from agent_core.contracts.values import ModelResponse, ToolCall, ToolSpec
 from agent_core.core.policy import VERBS, NodePolicy, together, verb_spec
-from agent_core.core.settings import load_settings
+from agent_core.core.settings import build_recipe, instance_class, retrieve
 
 SPECS = {v.name: verb_spec(v) for v in VERBS}
 JOB_VERBS = tuple(v.name for v in VERBS if v.in_job)
@@ -124,7 +124,7 @@ def function_calls(run_dir, tool):
 
 @pytest.fixture
 def settings(instance):
-    return load_settings(instance, [instance.root / "config" / "alpha.yaml"])
+    return retrieve(build_recipe(instance, [instance.root / "config" / "alpha.yaml"], {}), instance_class(instance))
 
 
 @pytest.fixture
