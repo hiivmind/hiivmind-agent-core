@@ -23,12 +23,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The conformance suite runs every feature on each backend and takes about as long as the rest together.
+        # Two shards of about five minutes each: the conformance suite, which runs every feature on each backend, and the rest.
+        # tests/test_audit.py checks each backend's matrix against the conformance tests that ran in the same session.
         include:
           - shard: conformance
-            args: tests/conformance
+            args: tests/conformance tests/test_audit.py
           - shard: rest
-            args: --ignore=tests/conformance
+            args: --ignore=tests/conformance --ignore=tests/test_audit.py
     name: test (${{ matrix.shard }})
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

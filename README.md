@@ -186,6 +186,6 @@ hatch run test:test -q    # the whole suite, including the shell server's tests:
 hatch run ruff:check      # lint the core and agent-tools sources
 ```
 
-CI runs both on each pull request: the suite in two shards, `tests/conformance` and the rest.
+CI runs both on each pull request: the suite in two shards, `tests/conformance` with the matrix audit (`tests/test_audit.py`, which needs the conformance tests in the same session) and the rest.
 
 Tests marked `model` do not run by default.
