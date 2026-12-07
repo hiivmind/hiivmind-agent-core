@@ -46,6 +46,20 @@ build-backend = "hatchling.build"
 packages = ["src/agent_core"]
 include = ["src/agent_core/**/*.py", "src/agent_core/assets/*.md", "src/agent_core/core/schemas/*.json"]
 
+# Linting, as in hiivmind-corpus-lib: `hatch run ruff:check`, and in CI on each pull request.
+[tool.hatch.envs.ruff]
+template = "ruff"
+installer = "uv"
+skip-install = true
+dependencies = ["ruff==0.3.7"]
+
+[tool.hatch.envs.ruff.scripts]
+check = "ruff check ./src ./packages/agent-tools/src"
+fix = "ruff check ./src ./packages/agent-tools/src --fix"
+
+[tool.ruff]
+target-version = "py312"
+
 [tool.uv.sources]
 agent-tools = { workspace = true }
 mountainash-settings = { git = "ssh://git@github.com/mountainash-io/mountainash-settings.git", rev = "7a4b43bf4789b43a808ca1520012fc413d221e64" }

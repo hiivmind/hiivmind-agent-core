@@ -182,7 +182,8 @@ The exit code is `0` when the session ended or is saved and waiting, `1` when it
 ## Tests
 
 ```bash
-uv run pytest -q    # the whole suite, including the shell server's tests: no model
+uv run pytest -q          # the whole suite, including the shell server's tests: no model
+hatch run ruff:check      # lint the core and agent-tools sources
 ```
 
 Tests marked `model` do not run by default.
