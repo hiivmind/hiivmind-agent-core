@@ -96,7 +96,13 @@
       "type": "object"
     },
     "settings": {
-      "type": "object"
+      "type": "object",
+      "required": ["class"],
+      "additionalProperties": false,
+      "properties": {
+        "class": {"type": "string", "pattern": "^[^.]+(\\.[^.]+)+$"},
+        "files": {"type": "array", "items": {"type": "string"}}
+      }
     }
   }
 }

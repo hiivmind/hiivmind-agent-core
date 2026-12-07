@@ -232,7 +232,7 @@ def test_an_unknown_param_stops_the_run_before_it_starts(job, name):            
 
 def test_a_param_of_an_instance_without_settings_is_unknown(job):
     ran = job(settings=(), params={"PUSH": "false"}, replace=(
-        "settings:\n  class: settings.SpikeSettings\n  files: [config/base.yaml]\n  env_prefix: SPIKE_\n", ""))
+        "settings:\n  class: settings.SpikeSettings\n  files: [config/base.yaml]\n", ""))
     one_line(ran, "error: settings: no setting named `PUSH`")
 
 

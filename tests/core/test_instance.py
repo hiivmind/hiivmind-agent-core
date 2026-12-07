@@ -109,6 +109,22 @@ def test_schema_violation_names_file_and_field(broken):
         load(broken.root)
 
 
+def test_a_settings_block_without_class_is_refused(broken):                    # SET-14, E8
+    text = (broken.root / "instance.yaml").read_text()
+    broken("instance.yaml", text.replace("  class: settings.SpikeSettings\n", ""))
+    with pytest.raises(InstanceError) as e:
+        load(broken.root)
+    assert str(e.value) == "instance.yaml: settings: 'class' is a required property"
+
+
+def test_a_settings_block_naming_env_prefix_is_refused(broken):                 # SET-2, SET-14, E9
+    text = (broken.root / "instance.yaml").read_text()
+    broken("instance.yaml", text.replace("  files: [config/base.yaml]\n", "  files: [config/base.yaml]\n  env_prefix: SPIKE_\n"))
+    with pytest.raises(InstanceError) as e:
+        load(broken.root)
+    assert str(e.value) == "instance.yaml: settings: Additional properties are not allowed ('env_prefix' was unexpected)"
+
+
 def test_a_topology_violation_names_the_file(broken):
     text = (broken.root / "topology.yaml").read_text()
     broken("topology.yaml", text.replace("exits:\n  done: route\n  declined: route\n  failed: route\n", ""))
