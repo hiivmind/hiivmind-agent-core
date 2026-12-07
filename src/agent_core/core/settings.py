@@ -98,11 +98,3 @@ def retrieve(recipe: SettingsParameters, cls: type[T]) -> T:
         raise SettingsError(f"settings: missing or invalid: {', '.join(fields)}") from None
     except Exception as e:  # a settings file that is missing or cannot be read
         raise SettingsError(f"settings: {_one_line(e)}") from e
-
-
-def load_settings(instance: Instance, extra_files: Sequence[Path] = (), params: Mapping[str, str] | None = None) -> object | None:
-    """The instance's settings from the recipe; None without a settings class. Kept until the harness holds the recipe."""
-    params = dict(params or {})
-    cls = instance_class(instance)
-    check_params(params, [cls] if cls is not None else [])
-    return retrieve(build_recipe(instance, extra_files, params), cls) if cls is not None else None
