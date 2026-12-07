@@ -46,6 +46,16 @@ build-backend = "hatchling.build"
 packages = ["src/agent_core"]
 include = ["src/agent_core/**/*.py", "src/agent_core/assets/*.md", "src/agent_core/core/schemas/*.json"]
 
+# Tests: `hatch run test:test`, and in CI on each pull request. Every provider extra and the shell server's package.
+[tool.hatch.envs.test]
+template = "test"
+installer = "uv"
+features = ["langgraph", "anthropic", "openai"]
+dependencies = ["pytest", "pytest-asyncio", "agent-tools @ {root:uri}/packages/agent-tools"]
+
+[tool.hatch.envs.test.scripts]
+test = "pytest {args}"
+
 # Linting, as in hiivmind-corpus-lib: `hatch run ruff:check`, and in CI on each pull request.
 [tool.hatch.envs.ruff]
 template = "ruff"
