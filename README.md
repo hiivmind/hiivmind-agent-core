@@ -116,6 +116,24 @@ The `openai` extra takes `mountainash-auth-openai` and `mountainash-auth-client`
 - **Two route facts were found by these runs** and are in `ROUTE` of `mountainash-auth-openai`: a system message is refused (`400 System messages are not allowed`), and a tool sent without `strict` is strict, so the model filled both `head` and `tail` of the filesystem server's `read_text_file` and the server refused the call.
 - **Not yet run: a job a day later with no sign-in in between**, showing the token refreshed without a person (deferred by the owner, 2026-11-21). The access token held at 2026-11-20T23:51Z expires at 2026-11-21T00:51:43Z, so a run after that must refresh it.
 
+## Settings
+
+A harness has one settings recipe, a mountainash-settings `SettingsParameters`. It holds:
+- the files `instance.yaml` lists under `settings.files`;
+- each `--settings` file (YAML, TOML, JSON or `.env`);
+- each `--param`.
+
+The instance's settings class and the backend's are each retrieved from it with `get_settings`. Each class takes its env prefix from its own `model_config`, and only the values it declares; a `--param` that no class takes is refused. A live session needs nothing exported:
+
+```bash
+$ cat ~/.config/agent-core/live.env
+AGENT_CORE_LANGGRAPH_MODEL=anthropic:claude-sonnet-5-5
+ANTHROPIC_API_KEY=sk-ant-...
+$ agent-core run instance.yaml update-sources --settings config/polars.yaml --settings ~/.config/agent-core/live.env
+```
+
+A value loaded from a file or the environment is read once per process and stays as loaded for the run or session. A value a settings class derives from others (`init_setting_from_template` in its `post_init`) is recomputed when retrieved with `reinitialise=True`. Each run and session keeps its recipe in `runs/<id>/settings.json`: its files and each param that is not a secret. `--resume <id>` uses it, with any `--settings` or `--param` given then layered on top. A secret given by `--param` is not kept, so it must be given again on resume.
+
 ## `agent-core job`
 
 `agent-core job <instance.yaml> <sequence>` runs a sequence of the topology. A name that is not a sequence exits 2, listing the sequences.
