@@ -40,7 +40,7 @@ def test_what_the_response_does_not_report_is_none_not_zero():
     assert module.usage(answer({"cache_read": 3, "cache_creation": 4})) == Usage(10, 3, 4)
 
 
-SETTINGS = LangGraphSettings(MODEL="anthropic:claude-haiku-5-5", CREDENTIAL="env")   # named: the shell may export the setting
+SETTINGS = LangGraphSettings(MODEL="anthropic:claude-haiku-5-5", CREDENTIAL="env", ANTHROPIC_API_KEY="not-used")   # named: the shell may export the setting
 
 
 @pytest.mark.parametrize("cls, status, kind", [
@@ -66,10 +66,30 @@ def test_the_middleware_is_anthropics_prompt_caching():
     assert isinstance(one, AnthropicPromptCachingMiddleware)
 
 
-def test_the_client_does_not_retry_and_the_reply_limit_is_the_setting(monkeypatch):    # MOD-6
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "not-used")
-    model = module.chat_model("claude-haiku-5-5", LangGraphSettings(MODEL="anthropic:claude-haiku-5-5", CREDENTIAL="env", MAX_RETRIES=8, MAX_TOKENS=1234))
+def test_the_client_does_not_retry_and_the_reply_limit_is_the_setting():    # MOD-6
+    model = module.chat_model("claude-haiku-5-5", LangGraphSettings(
+        MODEL="anthropic:claude-haiku-5-5", CREDENTIAL="env", MAX_RETRIES=8, MAX_TOKENS=1234, ANTHROPIC_API_KEY="not-used"))
     assert (model.max_retries, model.max_tokens) == (0, 1234)
+
+
+NO_KEY = ("backend `langgraph`: settings: no API key for the provider anthropic; set ANTHROPIC_API_KEY "
+          "(or AGENT_CORE_LANGGRAPH_ANTHROPIC_API_KEY) in a settings file or the environment")
+
+
+def test_the_key_route_with_no_key_cannot_start(monkeypatch):    # SET-9a, E5
+    from agent_core.contracts.errors import RunCannotStart
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    with pytest.raises(RunCannotStart) as e:
+        module.check(LangGraphSettings(MODEL="anthropic:claude-haiku-5-5", CREDENTIAL="env", ANTHROPIC_API_KEY=None))
+    assert str(e.value) == NO_KEY
+
+
+def test_the_key_is_passed_to_the_client(monkeypatch):    # SET-9
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    model = module.chat_model("claude-haiku-5-5", LangGraphSettings(
+        MODEL="anthropic:claude-haiku-5-5", CREDENTIAL="env", ANTHROPIC_API_KEY="sk-file"))
+    assert model.anthropic_api_key.get_secret_value() == "sk-file"
 
 
 E5 = "the provider anthropic has no signed-in account; set AGENT_CORE_LANGGRAPH_CREDENTIAL=env to use its key."
@@ -102,7 +122,15 @@ def test_account_on_anthropic_never_imports_the_sign_in_package():    # CRED-16,
     assert ran.returncode == 0, ran.stderr
 
 
-def test_env_is_unchanged_for_anthropic(monkeypatch):    # CRED-14
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "not-used")
-    model = module.chat_model("claude-haiku-5-5", LangGraphSettings(MODEL="anthropic:claude-haiku-5-5", CREDENTIAL="env"))
+def test_env_is_unchanged_for_anthropic():    # CRED-14
+    model = module.chat_model("claude-haiku-5-5", LangGraphSettings(
+        MODEL="anthropic:claude-haiku-5-5", CREDENTIAL="env", ANTHROPIC_API_KEY="not-used"))
     assert (model.max_retries, model.max_tokens) == (0, 16000)
+
+
+def test_an_empty_key_cannot_start(monkeypatch):    # final review 4, SET-9a
+    from agent_core.contracts.errors import RunCannotStart
+
+    with pytest.raises(RunCannotStart) as e:
+        module.check(LangGraphSettings(MODEL="anthropic:claude-haiku-5-5", CREDENTIAL="env", ANTHROPIC_API_KEY=""))
+    assert str(e.value) == NO_KEY

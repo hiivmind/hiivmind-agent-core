@@ -6,7 +6,6 @@ backend: scripted
 settings:
   class: settings.SpikeSettings
   files: [config/base.yaml]
-  env_prefix: SPIKE_
 servers:
   tools: {command: python, args: [../servers/shell_server.py]}
   web: {command: python, args: [../servers/flaky_server.py]}

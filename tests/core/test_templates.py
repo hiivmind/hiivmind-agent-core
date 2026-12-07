@@ -1,6 +1,6 @@
 import pytest
 
-from agent_core.core.settings import load_settings
+from agent_core.core.settings import build_recipe, instance_class, retrieve
 from agent_core.core.templates import TemplateError, render
 from support import FolderSource
 
@@ -8,7 +8,7 @@ from support import FolderSource
 @pytest.fixture
 def render_text(instance):
     """Render `text` against the fixture instance; the settings are the fixture's with `alpha.yaml` layered over."""
-    settings = load_settings(instance, [instance.root / "config" / "alpha.yaml"])
+    settings = retrieve(build_recipe(instance, [instance.root / "config" / "alpha.yaml"], {}), instance_class(instance))
 
     def render_it(text, *, file="nodes/example.md", inputs=None, session=None, values=None):
         return render(
@@ -63,6 +63,13 @@ def test_settings_are_filled_in(render_refresh):
 def test_secret_is_filled_masked(render_refresh):
     text = render_refresh()
     assert "not-a-real-token" not in text and "Token: **********." in text
+
+
+@pytest.mark.parametrize("name", ["model_config", "model_fields", "SETTINGS_SOURCE_YAML_FILES", "SETTINGS_CLASS_NAME"])
+def test_only_a_declared_field_fills(render_text, name):                                 # SET-15, E10
+    with pytest.raises(TemplateError) as e:
+        render_text(f"x {{{{settings.{name}}}}}", file="nodes/x.md")
+    assert f"unknown placeholder {{{{settings.{name}}}}} in nodes/x.md" in str(e.value)
 
 
 def test_unknown_settings_placeholder_names_placeholder_and_file(render_text):         # TPL-6b

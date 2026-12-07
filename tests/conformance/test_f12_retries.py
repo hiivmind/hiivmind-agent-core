@@ -45,8 +45,7 @@ async def test_a_refusal_that_will_not_pass_is_not_retried_and_reaches_the_core_
 
 @pytest.mark.feature("F12")
 async def test_exhausted_retries_raise_provider_unavailable(harness, tmp_path, monkeypatch):    # RTY-2a
-    monkeypatch.setenv("AGENT_CORE_LANGGRAPH_MAX_RETRIES", "2")
-    h = harness({"lookup": [{"raise": "passes"}] * 4 + [LOOKUP, EXIT]})
+    h = harness({"lookup": [{"raise": "passes"}] * 4 + [LOOKUP, EXIT]}, params={"MAX_RETRIES": "2"})
     with pytest.raises(ProviderUnavailable) as caught:
         await h.nodes.run("lookup", {"name": "alpha"})
     assert str(caught.value) == "ScriptRefusal: scripted refusal that passes"

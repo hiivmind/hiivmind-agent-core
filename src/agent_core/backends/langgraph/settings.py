@@ -1,7 +1,7 @@
 from typing import Literal
 
 from mountainash_settings import MountainAshBaseSettings
-from pydantic import Field
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import SettingsConfigDict
 
 
@@ -17,3 +17,9 @@ class LangGraphSettings(MountainAshBaseSettings):
     RECURSION_LIMIT: int = 120
     MAX_RETRIES: int = 8        # RTY-1
     CREDENTIAL: Literal["env", "account"] = "env"   # how the provider's code obtains its credential (CRED-13)
+    # One key per provider this backend ships, for CREDENTIAL=env, read under the provider's own name too (SET-8; the
+    # field names are P20's recorded exception of 2026-12-07). Each provider module checks and uses its own.
+    ANTHROPIC_API_KEY: SecretStr | None = Field(
+        None, validation_alias=AliasChoices("ANTHROPIC_API_KEY", "AGENT_CORE_LANGGRAPH_ANTHROPIC_API_KEY"))
+    OPENAI_API_KEY: SecretStr | None = Field(
+        None, validation_alias=AliasChoices("OPENAI_API_KEY", "AGENT_CORE_LANGGRAPH_OPENAI_API_KEY"))

@@ -15,8 +15,7 @@ def counts(h) -> tuple[int, int, int]:
 
 @pytest.mark.feature("F24")
 async def test_the_recursion_limit_ends_a_looping_node(harness, monkeypatch):
-    monkeypatch.setenv("AGENT_CORE_LANGGRAPH_RECURSION_LIMIT", "6")
-    h = harness({"lookup": [LOOKUP] * 20})
+    h = harness({"lookup": [LOOKUP] * 20}, params={"RECURSION_LIMIT": "6"})
     with pytest.raises(GraphRecursionError):
         await h.nodes.run("lookup", {"name": "alpha"})
     assert counts(h) == (1, 2, 1)   # six steps reach the second model request; one run, never repeated
@@ -24,8 +23,7 @@ async def test_the_recursion_limit_ends_a_looping_node(harness, monkeypatch):
 
 @pytest.mark.feature("F24", "F16")   # a fan-out is a fragment's
 async def test_a_looping_fan_out_item_fails_with_the_limit_and_is_not_run_again(harness, monkeypatch):
-    monkeypatch.setenv("AGENT_CORE_LANGGRAPH_RECURSION_LIMIT", "6")
-    h = harness({"lookup": [LOOKUP] * 20})
+    h = harness({"lookup": [LOOKUP] * 20}, params={"RECURSION_LIMIT": "6"})
     result = await h.sequences.run("pairs", {"names": ["alpha"]})
     assert result.end == "failed"
     [failure] = result.facts["revisions_failures"]

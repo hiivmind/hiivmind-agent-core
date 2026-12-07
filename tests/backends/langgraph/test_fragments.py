@@ -25,7 +25,7 @@ STEPS = [[["set", {"key": "mine", "value": "m"}]], [["exit", {}]]]
 
 
 def unit_of(policy, *, intent, thread="t", run_dir=None):
-    async def start(node, inputs):
+    async def start(node, inputs, thread):
         return policy
 
     async def call_tool(name, args):
@@ -65,14 +65,13 @@ async def test_a_unit_with_no_run_directory_is_not_checkpointed(backend, tmp_pat
 
 
 async def test_the_second_run_of_a_refused_item_starts_from_a_fresh_context(tmp_path, monkeypatch):   # RTY-2
-    monkeypatch.setenv("AGENT_CORE_LANGGRAPH_MAX_RETRIES", "0")
     monkeypatch.setattr("agent_core.backends.langgraph.fragments.RETRY_PAUSE", 0)
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     (scripts / "lookup.json").write_text(json.dumps([[["lookup_revision", {}]], {"raise": "passes"}]))
     (scripts / "count.json").write_text(json.dumps([[["exit", {"outcome": "done", "outputs": {"total": 7}}]]]))
-    monkeypatch.setenv("AGENT_CORE_LANGGRAPH_MODEL", f"script:{scripts}")
-    async with agent_core.open(INSTANCE, backend="langgraph", runs=tmp_path / "runs") as harness:
+    params = {"MODEL": f"script:{scripts}", "MAX_RETRIES": "0"}   # params: settings capture the environment once
+    async with agent_core.open(INSTANCE, backend="langgraph", runs=tmp_path / "runs", params=params) as harness:
         result = await harness.sequences.run("pairs", {"names": ["alpha"]})
         sent = [e for e in harness.events.record() if isinstance(e, ModelRequested)]
     held = [[m.kind for m in next(p for p in e.parts if p.kind == "conversation").messages] for e in sent]

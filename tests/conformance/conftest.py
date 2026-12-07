@@ -9,6 +9,7 @@ backend is told. A test carries `@pytest.mark.feature("F<n>")`; for a backend wh
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -31,7 +32,7 @@ def deliver_scripted(scripts: dict[str, list], directory: Path, monkeypatch=None
     directory.mkdir(parents=True, exist_ok=True)
     for node, steps in scripts.items():
         (directory / f"{node}.json").write_text(json.dumps(steps))
-    return {"AGENT_CORE_SCRIPTED_SCRIPTS": str(directory)}
+    return {"SCRIPTS": str(directory)}
 
 
 def deliver_langgraph(scripts: dict[str, list], directory: Path, monkeypatch, model: str | None = None) -> dict[str, str]:
@@ -41,10 +42,11 @@ def deliver_langgraph(scripts: dict[str, list], directory: Path, monkeypatch, mo
     deliver_scripted(scripts, directory)
     if model is not None:
         monkeypatch.setattr(ScriptProvider, "directory", str(directory), raising=False)
-    return {"AGENT_CORE_LANGGRAPH_MODEL": model or f"script:{directory}"}
+    return {"MODEL": model or f"script:{directory}"}
 
 
-DELIVERY = {"scripted": deliver_scripted, "langgraph": deliver_langgraph}   # backend name -> how its scripts reach it: the environment its settings read
+DELIVERY = {"scripted": deliver_scripted, "langgraph": deliver_langgraph}   # backend name -> how its scripts reach it: the params its settings take
+PREFIX = {"scripted": "AGENT_CORE_SCRIPTED_", "langgraph": "AGENT_CORE_LANGGRAPH_"}   # the same, as a process's environment
 
 
 def pytest_generate_tests(metafunc):
@@ -54,32 +56,30 @@ def pytest_generate_tests(metafunc):
 
 @pytest.fixture
 def delivered(backend_name, tmp_path, monkeypatch):
-    """`delivered(scripts, **options)`: give the backend these scripts, for this process; returns the environment it was
-    given. `options` are the backend's own delivery options (see its `deliver_*`)."""
+    """`delivered(scripts, **options)`: give the backend these scripts; returns the params that tell it where they are.
+    `options` are the backend's own delivery options (see its `deliver_*`). Params, not the environment: a harness's
+    settings capture the environment once per process (SET-7a)."""
     given = 0
 
     def deliver(scripts: dict[str, list], **options) -> dict[str, str]:
         nonlocal given
         given += 1
-        environment = DELIVERY[backend_name](scripts, tmp_path / f"scripts-{given}", monkeypatch, **options)
-        for key, value in environment.items():
-            monkeypatch.setenv(key, value)
-        return environment
+        return DELIVERY[backend_name](scripts, tmp_path / f"scripts-{given}", monkeypatch, **options)
 
     return deliver
 
 
 @pytest.fixture
 async def harness(backend_name, delivered, tmp_path):
-    """`harness(scripts, delivery=None, **options)`: a harness on the conformance instance. `options` are those of
-    `agent_core.open`; `runs` defaults to a directory of the test's own. `delivery` holds the backend's own delivery
-    options, as `delivered` takes them."""
+    """`harness(scripts, delivery=None, instance=None, **options)`: a harness on the conformance instance, or on the
+    instance directory `instance` (a copy the test changed). `options` are those of `agent_core.open`; `runs` defaults to
+    a directory of the test's own. `delivery` holds the backend's own delivery options, as `delivered` takes them."""
     opened = []
 
-    def make(scripts: dict[str, list], delivery: dict | None = None, **options):
-        delivered(scripts, **(delivery or {}))
-        options = {"backend": backend_name, "runs": tmp_path / "runs", **options}
-        opened.append(agent_core.open(INSTANCE / "instance.yaml", **options))
+    def make(scripts: dict[str, list], delivery: dict | None = None, instance: Path | None = None, **options):
+        params = {**delivered(scripts, **(delivery or {})), **options.pop("params", {})}
+        options = {"backend": backend_name, "runs": tmp_path / "runs", "params": params, **options}
+        opened.append(agent_core.open((instance or INSTANCE) / "instance.yaml", **options))
         return opened[-1]
 
     yield make
@@ -88,12 +88,20 @@ async def harness(backend_name, delivered, tmp_path):
 
 
 @pytest.fixture
+def copied(tmp_path):
+    """A copy of the conformance instance in `tmp_path / "instance"`, for a test that changes one of its files."""
+    root = tmp_path / "instance"
+    shutil.copytree(INSTANCE, root, ignore=shutil.ignore_patterns("__pycache__"))
+    return root
+
+
+@pytest.fixture
 def elsewhere(backend_name, delivered, tmp_path):
     """`elsewhere(scripts, sequence, run_id, facts)`: run a sequence in a process of its own, with these scripts, and
     wait for it to end; returns the finished `subprocess.CompletedProcess`. Its runs directory is the harness's."""
 
     def run(scripts: dict[str, list], sequence: str, run_id: str, facts: dict | None = None):
-        environment = delivered(scripts)
+        environment = {PREFIX[backend_name] + key: value for key, value in delivered(scripts).items()}
         command = [
             sys.executable, str(HERE / "elsewhere.py"), str(INSTANCE / "instance.yaml"), backend_name,
             str(tmp_path / "runs"), sequence, run_id, json.dumps(facts or {}),
