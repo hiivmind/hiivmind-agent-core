@@ -25,15 +25,22 @@ ACCOUNT_PACKAGE = "mountainash_auth_openai"
 
 
 def check(settings: LangGraphSettings) -> None:
-    """`CREDENTIAL=account` needs the sign-in package; without it the run stops before it starts (E6, CRED-18)."""
+    """`CREDENTIAL=account` needs the sign-in package (E6, CRED-18), and the key route needs the key (SET-9a, E5);
+    without either the run stops before it starts."""
     if settings.CREDENTIAL == "account" and importlib.util.find_spec(ACCOUNT_PACKAGE) is None:
         raise RunCannotStart("CREDENTIAL=account needs mountainash-auth-openai: install agent-core with the extra `openai`.")
+    if settings.CREDENTIAL == "env" and settings.OPENAI_API_KEY is None:
+        raise RunCannotStart(
+            "backend `langgraph`: settings: no API key for the provider openai; set OPENAI_API_KEY "
+            "(or AGENT_CORE_LANGGRAPH_OPENAI_API_KEY) in a settings file or the environment"
+        )
 
 
 def chat_model(model: str, settings: LangGraphSettings) -> BaseChatModel:
     if settings.CREDENTIAL == "account":
         return _subscription_model(model)
-    return init_chat_model(f"openai:{model}", max_tokens=settings.MAX_TOKENS, max_retries=0)   # the retry middleware is the one owner (MOD-6)
+    key = settings.OPENAI_API_KEY.get_secret_value() if settings.OPENAI_API_KEY is not None else None
+    return init_chat_model(f"openai:{model}", max_tokens=settings.MAX_TOKENS, max_retries=0, api_key=key)   # MOD-6, SET-9
 
 
 def _subscription_model(model: str) -> BaseChatModel:

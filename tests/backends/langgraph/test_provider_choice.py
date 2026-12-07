@@ -75,4 +75,4 @@ def test_account_without_the_package_stops_the_run_before_it_starts(monkeypatch)
     with pytest.raises(RunCannotStart) as stopped:
         LangGraphBackend(LangGraphSettings(MODEL="openai:gpt-6-luna", CREDENTIAL="account"))
     assert str(stopped.value) == E6
-    LangGraphBackend(LangGraphSettings(MODEL="openai:gpt-6-luna", CREDENTIAL="env"))   # env needs no sign-in package
+    LangGraphBackend(LangGraphSettings(MODEL="openai:gpt-6-luna", CREDENTIAL="env", OPENAI_API_KEY="not-used"))   # env needs no sign-in package

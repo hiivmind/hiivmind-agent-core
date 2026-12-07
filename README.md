@@ -84,7 +84,7 @@ uv sync    # the core, the test tools and the shell server
 
 | Value | Meaning |
 |---|---|
-| `env` (default) | the provider's key from the environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) |
+| `env` (default) | the provider's key setting, `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` (also read as `AGENT_CORE_LANGGRAPH_ANTHROPIC_API_KEY` or `AGENT_CORE_LANGGRAPH_OPENAI_API_KEY`), from a settings file, a `--param` or the environment. Without it the run stops before it starts. |
 | `account` | OpenAI only: the ChatGPT plan of the account signed in with [`mountainash-auth-openai`](https://github.com/mountainash-io/mountainash-auth-openai), for the application `hiivmind-agent-core` |
 
 Sign in once, in a browser; the token is refreshed without a person after that:

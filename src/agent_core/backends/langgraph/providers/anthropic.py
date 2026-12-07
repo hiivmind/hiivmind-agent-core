@@ -10,7 +10,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 
 from agent_core.backends.langgraph.settings import LangGraphSettings
-from agent_core.contracts.errors import ProviderRefused
+from agent_core.contracts.errors import ProviderRefused, RunCannotStart
 from agent_core.contracts.values import Usage
 
 name = "anthropic"
@@ -18,13 +18,20 @@ packages = ("langchain_anthropic", "anthropic")
 
 
 def check(settings: LangGraphSettings) -> None:
-    return None   # nothing to check before the run: CREDENTIAL=account is refused at the node run (E5, CRED-17)
+    """The key route needs the key; without it the run stops before it starts (SET-9a, E5). CREDENTIAL=account is
+    refused at the node run (E5 of the credentials design, CRED-17)."""
+    if settings.CREDENTIAL == "env" and settings.ANTHROPIC_API_KEY is None:
+        raise RunCannotStart(
+            "backend `langgraph`: settings: no API key for the provider anthropic; set ANTHROPIC_API_KEY "
+            "(or AGENT_CORE_LANGGRAPH_ANTHROPIC_API_KEY) in a settings file or the environment"
+        )
 
 
 def chat_model(model: str, settings: LangGraphSettings) -> BaseChatModel:
     if settings.CREDENTIAL == "account":   # Anthropic has no signed-in account: refused before any model call (E5, CRED-17)
         raise ProviderRefused("the provider anthropic has no signed-in account; set AGENT_CORE_LANGGRAPH_CREDENTIAL=env to use its key.")
-    return init_chat_model(f"anthropic:{model}", max_tokens=settings.MAX_TOKENS, max_retries=0)   # the retry middleware is the one owner (MOD-6)
+    key = settings.ANTHROPIC_API_KEY.get_secret_value() if settings.ANTHROPIC_API_KEY is not None else None
+    return init_chat_model(f"anthropic:{model}", max_tokens=settings.MAX_TOKENS, max_retries=0, api_key=key)   # MOD-6, SET-9
 
 
 def classify(error: BaseException, settings: LangGraphSettings) -> Literal["passes", "will not pass", "other"]:

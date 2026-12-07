@@ -55,3 +55,15 @@ def test_max_tokens_says_the_subscription_route_has_no_cap():    # CRED-22, P28
     from agent_core.backends.langgraph.settings import LangGraphSettings
 
     assert "no output-token cap" in (LangGraphSettings.model_fields["MAX_TOKENS"].description or "")
+
+
+@pytest.mark.parametrize("name", ["ANTHROPIC_API_KEY", "AGENT_CORE_LANGGRAPH_ANTHROPIC_API_KEY"])
+def test_the_key_is_read_under_both_names(tmp_path, name):    # SET-8, E4
+    from mountainash_settings import SettingsParameters, get_settings
+
+    from agent_core.backends.langgraph.settings import LangGraphSettings
+
+    file = tmp_path / "live.env"
+    file.write_text(f"AGENT_CORE_LANGGRAPH_MODEL=anthropic:m\n{name}=sk-1\n")
+    s = get_settings(SettingsParameters.create(config_files=[str(file)]), settings_class=LangGraphSettings)
+    assert s.ANTHROPIC_API_KEY.get_secret_value() == "sk-1" and "sk-1" not in repr(s)

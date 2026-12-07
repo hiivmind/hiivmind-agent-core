@@ -17,7 +17,7 @@ def status_error(cls, status, code=None):
     return cls("said no", response=httpx.Response(status, request=REQUEST), body=body)
 
 
-ENV = LangGraphSettings(MODEL="openai:gpt-6-luna", CREDENTIAL="env")   # named: the shell may export the setting
+ENV = LangGraphSettings(MODEL="openai:gpt-6-luna", CREDENTIAL="env", OPENAI_API_KEY="not-used")   # named: the shell may export the setting
 ACCOUNT = LangGraphSettings(MODEL="openai:gpt-6-luna", CREDENTIAL="account")
 
 
@@ -82,11 +82,35 @@ def test_an_env_run_has_no_middleware_and_does_not_report_cache_writes():
     assert module.usage(AIMessage("ok")) == Usage()
 
 
-def test_the_client_does_not_retry_and_the_reply_limit_is_the_setting(monkeypatch):    # MOD-6
-    monkeypatch.setenv("OPENAI_API_KEY", "not-used")
-    model = module.chat_model("gpt-6-luna", LangGraphSettings(MODEL="openai:gpt-6-luna", CREDENTIAL="env", MAX_RETRIES=8, MAX_TOKENS=1234))
+def test_the_client_does_not_retry_and_the_reply_limit_is_the_setting():    # MOD-6
+    model = module.chat_model("gpt-6-luna", LangGraphSettings(
+        MODEL="openai:gpt-6-luna", CREDENTIAL="env", MAX_RETRIES=8, MAX_TOKENS=1234, OPENAI_API_KEY="not-used"))
     assert model.max_retries == 0
     assert model.max_tokens == 1234
+
+
+NO_KEY = ("backend `langgraph`: settings: no API key for the provider openai; set OPENAI_API_KEY "
+          "(or AGENT_CORE_LANGGRAPH_OPENAI_API_KEY) in a settings file or the environment")
+
+
+def test_the_key_route_with_no_key_cannot_start(monkeypatch):    # SET-9a, E5
+    from agent_core.contracts.errors import RunCannotStart
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with pytest.raises(RunCannotStart) as e:
+        module.check(LangGraphSettings(MODEL="openai:gpt-6-luna", CREDENTIAL="env", OPENAI_API_KEY=None))
+    assert str(e.value) == NO_KEY
+
+
+def test_the_account_route_needs_no_key(monkeypatch):    # review A2
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    module.check(LangGraphSettings(MODEL="openai:gpt-6-luna", CREDENTIAL="account", OPENAI_API_KEY=None))
+
+
+def test_the_key_is_passed_to_the_client(monkeypatch):    # SET-9
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    model = module.chat_model("gpt-6-luna", LangGraphSettings(MODEL="openai:gpt-6-luna", CREDENTIAL="env", OPENAI_API_KEY="sk-file"))
+    assert model.openai_api_key.get_secret_value() == "sk-file"
 
 
 class StandInAccounts:
@@ -117,8 +141,8 @@ def accounts(monkeypatch):
 
 
 def test_env_builds_the_client_as_before(accounts, monkeypatch):    # CRED-14
-    monkeypatch.setenv("OPENAI_API_KEY", "not-used")
-    settings = LangGraphSettings(MODEL="openai:gpt-6-luna", CREDENTIAL="env", MAX_TOKENS=1234)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    settings = LangGraphSettings(MODEL="openai:gpt-6-luna", CREDENTIAL="env", MAX_TOKENS=1234, OPENAI_API_KEY="not-used")
     model = module.chat_model("gpt-6-luna", settings)
     assert (model.max_tokens, model.max_retries) == (1234, 0)
     assert accounts.opened == []
