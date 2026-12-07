@@ -10,7 +10,6 @@ import pytest
 from macro_support import RESULTS, Toy, make_unit, no_check, no_tool, topology
 
 from agent_core.core.registry import provider
-from agent_core.contracts.unit import UnitResult
 from agent_core.core.macro import Macro
 
 HARNESS = Path(__file__).resolve().parent / "macro_harness.py"

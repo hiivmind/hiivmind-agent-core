@@ -2,7 +2,6 @@ import json
 from datetime import datetime, timezone
 
 import pytest
-from pydantic import SecretStr
 
 from agent_core.contracts.events import ModelRequested, ModelResponded, NodeEnded, NodeStarted, RequestPart
 from agent_core.contracts.facade import RunRecord

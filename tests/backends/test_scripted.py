@@ -1,12 +1,10 @@
-import os
 import sys
-from pathlib import Path
 
 import pytest
 
 from agent_core.backends.scripted import ScriptedBackend, ScriptedSettings
 from agent_core.contracts.matrix import Entry, Feature
-from agent_core.contracts.policy import CallResult, Review, merge
+from agent_core.contracts.policy import CallResult, Review
 from agent_core.contracts.registry import REGISTERED_BACKENDS
 from agent_core.contracts.unit import Unit, UnitResult
 from agent_core.core.registry import backend

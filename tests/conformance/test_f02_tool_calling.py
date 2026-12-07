@@ -1,6 +1,5 @@
 """F2 tool calling: each call of a response runs, and its result goes back to the model."""
 
-import json
 
 import pytest
 
