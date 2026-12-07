@@ -29,7 +29,7 @@ def check(settings: LangGraphSettings) -> None:
     without either the run stops before it starts."""
     if settings.CREDENTIAL == "account" and importlib.util.find_spec(ACCOUNT_PACKAGE) is None:
         raise RunCannotStart("CREDENTIAL=account needs mountainash-auth-openai: install agent-core with the extra `openai`.")
-    if settings.CREDENTIAL == "env" and settings.OPENAI_API_KEY is None:
+    if settings.CREDENTIAL == "env" and not (settings.OPENAI_API_KEY and settings.OPENAI_API_KEY.get_secret_value()):
         raise RunCannotStart(
             "backend `langgraph`: settings: no API key for the provider openai; set OPENAI_API_KEY "
             "(or AGENT_CORE_LANGGRAPH_OPENAI_API_KEY) in a settings file or the environment"

@@ -212,3 +212,11 @@ async def test_on_the_account_path_the_request_takes_the_routes_shape(accounts):
     assert payload["instructions"] == "Do the node."
     assert [item.get("role") for item in payload["input"]] == ["user"]
     assert [tool["strict"] for tool in payload["tools"]] == [False]   # an optional property stays optional
+
+
+def test_an_empty_key_cannot_start():    # final review 4, SET-9a
+    from agent_core.contracts.errors import RunCannotStart
+
+    with pytest.raises(RunCannotStart) as e:
+        module.check(LangGraphSettings(MODEL="openai:gpt-6-luna", CREDENTIAL="env", OPENAI_API_KEY=""))
+    assert str(e.value) == NO_KEY

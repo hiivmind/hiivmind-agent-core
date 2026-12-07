@@ -161,3 +161,21 @@ def test_a_missing_settings_file_is_one_line(instance, tmp_path):
     with pytest.raises(SettingsError) as e:
         load(instance, [tmp_path / "gone.yaml"])
     assert str(e.value).startswith("settings: ") and "\n" not in str(e.value)
+
+
+@pytest.mark.parametrize("name", ["_env_file", "extra", "arbitrary_types_allowed", "validate_default"])
+def test_a_name_the_library_reserves_is_refused_in_one_line(instance, name):        # final review 3, SET-10a
+    with pytest.raises(SettingsError) as e:
+        check_params({name: "x"}, [instance_class(instance)])
+    assert str(e.value) == f"settings: no setting named `{name}`"
+
+
+def test_a_secret_filled_through_an_alias_path_is_masked():                          # final review 1, SET-11
+    from pydantic import AliasPath, SecretStr
+
+    from agent_core.core.settings import secret_params
+
+    class ByPath(MountainAshBaseSettings):
+        TOKEN: SecretStr | None = Field(None, validation_alias=AliasChoices(AliasPath("KEY"), "OTHER"))
+
+    assert secret_params({"KEY": "s", "OTHER": "t", "NAME": "n"}, [ByPath]) == {"KEY", "OTHER"}

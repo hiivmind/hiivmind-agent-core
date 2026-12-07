@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, TypeVar, get_args
 
 from mountainash_settings import MountainAshBaseSettings, SettingsParameters, get_settings
-from pydantic import AliasChoices, SecretBytes, SecretStr, ValidationError
+from pydantic import AliasChoices, AliasPath, SecretBytes, SecretStr, ValidationError
 from pydantic.fields import FieldInfo
 
 from agent_core.contracts.loading import load_module
@@ -22,8 +22,10 @@ from agent_core.core.instance import Instance
 
 T = TypeVar("T", bound=MountainAshBaseSettings)
 
-# Names the library takes as controls of the recipe itself, not as values (review A1).
+# Names the library takes as controls of the recipe itself, or refuses as schema controls, never as values (review A1,
+# final review 3). With the leading underscore, they are refused before the library is asked.
 RECIPE_CONTROLS = frozenset({"config_files", "settings_class", "env_prefix", "secrets_dir", "secret_store"})
+SCHEMA_CONTROLS = frozenset({"extra", "arbitrary_types_allowed", "validate_default"})
 
 
 class SettingsError(ValueError):
@@ -51,7 +53,8 @@ def instance_class(instance: Instance) -> type[MountainAshBaseSettings] | None:
 def check_params(params: Mapping[str, str], classes: Iterable[type[MountainAshBaseSettings]]) -> None:
     """Refuse the first param that no class takes, as the library classifies field names and aliases (SET-10, SET-10a).
     A name the library takes as a control of the recipe itself is never a value, so it is refused (review A1)."""
-    probe = SettingsParameters(kwargs={k: v for k, v in params.items() if k not in RECIPE_CONTROLS})
+    asked = {k: v for k, v in params.items() if k not in RECIPE_CONTROLS | SCHEMA_CONTROLS and not k.startswith("_")}
+    probe = SettingsParameters(kwargs=asked)
     taken: set[str] = set()
     for cls in classes:
         taken |= set(probe.get_attribute_settings_kwargs(cls))
@@ -61,10 +64,11 @@ def check_params(params: Mapping[str, str], classes: Iterable[type[MountainAshBa
 
 
 def _names(name: str, field: FieldInfo) -> set[str]:
-    """The names a field is filled by: its own, and each string of its validation alias."""
+    """The names a field is filled by: its own, and each string of its validation alias, the first key of a path too."""
     alias = field.validation_alias
     choices = alias.choices if isinstance(alias, AliasChoices) else [alias]
-    return {name} | {choice for choice in choices if isinstance(choice, str)}
+    firsts = [choice.path[0] if isinstance(choice, AliasPath) else choice for choice in choices]
+    return {name} | {first for first in firsts if isinstance(first, str)}
 
 
 def _is_secret(field: FieldInfo) -> bool:

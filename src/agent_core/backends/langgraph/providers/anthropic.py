@@ -20,7 +20,7 @@ packages = ("langchain_anthropic", "anthropic")
 def check(settings: LangGraphSettings) -> None:
     """The key route needs the key; without it the run stops before it starts (SET-9a, E5). CREDENTIAL=account is
     refused at the node run (E5 of the credentials design, CRED-17)."""
-    if settings.CREDENTIAL == "env" and settings.ANTHROPIC_API_KEY is None:
+    if settings.CREDENTIAL == "env" and not (settings.ANTHROPIC_API_KEY and settings.ANTHROPIC_API_KEY.get_secret_value()):
         raise RunCannotStart(
             "backend `langgraph`: settings: no API key for the provider anthropic; set ANTHROPIC_API_KEY "
             "(or AGENT_CORE_LANGGRAPH_ANTHROPIC_API_KEY) in a settings file or the environment"

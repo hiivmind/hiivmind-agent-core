@@ -126,3 +126,11 @@ def test_env_is_unchanged_for_anthropic():    # CRED-14
     model = module.chat_model("claude-haiku-5-5", LangGraphSettings(
         MODEL="anthropic:claude-haiku-5-5", CREDENTIAL="env", ANTHROPIC_API_KEY="not-used"))
     assert (model.max_retries, model.max_tokens) == (0, 16000)
+
+
+def test_an_empty_key_cannot_start(monkeypatch):    # final review 4, SET-9a
+    from agent_core.contracts.errors import RunCannotStart
+
+    with pytest.raises(RunCannotStart) as e:
+        module.check(LangGraphSettings(MODEL="anthropic:claude-haiku-5-5", CREDENTIAL="env", ANTHROPIC_API_KEY=""))
+    assert str(e.value) == NO_KEY
