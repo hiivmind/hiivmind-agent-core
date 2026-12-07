@@ -54,6 +54,8 @@ from agent_core.core.settings import (
     build_recipe,
     check_params,
     instance_class,
+    keep_recipe,
+    read_recipe,
     retrieve,
     secret_params,
 )
@@ -379,6 +381,7 @@ class _Sessions:
         check_topology(h.instance)   # SS-12
         session_id, store, state = session_id or new_run_id("session"), self._store(), new_state()
         store.save(session_id, state)
+        h.keep_recipe(session_id)   # SET-12
         return await Session(h, session_id, state, store, h.person()).run(name)
 
     async def resume(self, session_id: str) -> SessionResult:
@@ -390,6 +393,7 @@ class _Sessions:
             raise RunCannotStart(f"no session {session_id}")   # E9
         if state["status"] == "ended":
             raise RunCannotStart(f"session {session_id} has ended")   # E9
+        h.keep_recipe(session_id)   # the recipe as merged at this resume (SET-13)
         return await Session(h, session_id, state, store, h.person()).resume()
 
 
@@ -448,24 +452,30 @@ class Harness:
         params: Mapping[str, str] | None,
         person: Person | str | None,
         runs: Path | None,
+        resume: str | None = None,
     ):
         self.root = instance_yaml.resolve().parent
         self.held: dict[str, dict[str, object]] = {kind: {} for kind in KINDS}   # what a client registered
         self.instance: Instance = load_instance(instance_yaml, self.lookup("resources", "folder")(self.root))
         self.backend_name = backend or self.instance.backend
-        given = dict(params or {})
-        self.settings_files = [str(f) for f in settings]   # as given, for the record
+        self.runs = (Path(runs) if runs is not None else self.root / "runs").resolve()
+        files, given = [str(Path(f).resolve()) for f in settings], dict(params or {})
+        stored = read_recipe(self.runs / resume) if resume is not None else None
+        if stored is not None:   # the run's own recipe, with what is given now layered on top (SET-13, Q3)
+            files, given = list(dict.fromkeys([*stored[0], *files])), {**stored[1], **given}
+        self.settings_files = files   # absolute, for the record and the kept recipe
+        self._given = given   # in memory only: a secret here is never written (SET-12)
         classes = self.classes()
         try:
             check_params(given, classes)
         except SettingsError:   # a name for a backend not imported yet: look again with every backend the registry has
             classes = self.classes(every=True)
             check_params(given, classes)   # a param no class takes stops `open` (SET-10a)
-        self.recipe: SettingsParameters = build_recipe(self.instance, settings, given)
-        self.params = masked(given, secret_params(given, classes))   # as the record keeps them (SET-11)
+        self.recipe: SettingsParameters = build_recipe(self.instance, files, given)
+        self._secret = secret_params(given, classes)
+        self.params = masked(given, self._secret)   # as the record keeps them (SET-11)
         self.instance_settings()   # now: a bad one stops `open`
         self.attended = person is not None and person != "nobody"
-        self.runs = (Path(runs) if runs is not None else self.root / "runs").resolve()
         self.hub = EventHub()
         self.person_lock = asyncio.Lock()
         self.started = 0
@@ -485,6 +495,11 @@ class Harness:
             self.tools.add(tool)
         for name, spec in self.instance.servers.items():
             self.tools.register_server(name, spec)
+
+    def keep_recipe(self, run_id: str) -> None:
+        """Keep this harness's recipe with the run or session `run_id`, for `--resume` (SET-12): its files and each param
+        that is not a secret. Written whole, as the session store writes its state."""
+        keep_recipe(self.runs / run_id, self.settings_files, {k: v for k, v in self._given.items() if k not in self._secret})
 
     # --- what a run is made of -------------------------------------------------------------------------------
 
@@ -583,6 +598,7 @@ class Harness:
         this task or, resumed, in the journal's (SS-16)."""
         start = now()
         run_dir = (run_dir or self.runs / run_id).resolve()
+        self.keep_recipe(run_id)   # SET-12
         run = await self.begin(run_dir, session=session)
         try:
             journal = self.lookup("journal", "dbos")(self.runs / "journal.sqlite", self.instance.name, run_id)
@@ -656,12 +672,14 @@ def open(
     params: Mapping[str, str] | None = None,
     person: Person | str | None = None,
     runs: Path | None = None,
+    resume: str | None = None,
 ) -> Harness:
     """Open the harness on an instance: load `instance` and its `settings` and `params`, and the backend (the instance's, or
     `backend`). `person` is a `Person`, or a name the registry knows (`terminal`, `nobody`); None is nobody. `runs` is where
-    runs are kept (default: `<instance directory>/runs`). Whatever stops the run before it can start raises `RunCannotStart`
-    (TOOL-16, REG-2, SET-3, INST-1). Tool servers are connected when the first run starts."""
+    runs are kept (default: `<instance directory>/runs`). `resume` is the id of a run or session whose kept settings are
+    used, with `settings` and `params` layered on top (SET-13). Whatever stops the run before it can start raises
+    `RunCannotStart` (TOOL-16, REG-2, SET-3, INST-1). Tool servers are connected when the first run starts."""
     try:
-        return Harness(Path(instance), backend=backend, settings=settings, params=params, person=person, runs=runs)
+        return Harness(Path(instance), backend=backend, settings=settings, params=params, person=person, runs=runs, resume=resume)
     except (InstanceError, SettingsError) as e:
         raise RunCannotStart(str(e)) from e

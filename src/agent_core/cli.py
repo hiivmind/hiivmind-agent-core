@@ -64,7 +64,7 @@ async def _job(args: argparse.Namespace) -> int:
     try:
         async with agent_core.open(
             args.instance, backend=args.backend, settings=args.settings, params=dict(args.param),
-            person="terminal" if attended else "nobody", runs=runs,
+            person="terminal" if attended else "nobody", runs=runs, resume=args.resume,
         ) as harness:
             if args.rerun_from:
                 print(f"run {run_id} (from {args.rerun_from[0]}, step {args.rerun_from[1]})", flush=True)
@@ -95,6 +95,7 @@ async def _run(args: argparse.Namespace) -> int:
     try:
         async with agent_core.open(
             args.instance, backend=args.backend, settings=args.settings, params=dict(args.param), person="terminal",
+            resume=args.resume,
         ) as harness:
             print(f"session {session_id}", flush=True)
             if args.resume:

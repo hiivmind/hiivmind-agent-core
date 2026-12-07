@@ -7,6 +7,8 @@ so a value loaded from a file or the environment stays fixed for a run (SET-7a);
 class is retrieved with `reinitialise=True`.
 """
 
+import json
+import os
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, TypeVar, get_args
@@ -98,3 +100,25 @@ def retrieve(recipe: SettingsParameters, cls: type[T]) -> T:
         raise SettingsError(f"settings: missing or invalid: {', '.join(fields)}") from None
     except Exception as e:  # a settings file that is missing or cannot be read
         raise SettingsError(f"settings: {_one_line(e)}") from e
+
+
+RECIPE_FILE = "settings.json"   # the recipe a run or session keeps in its directory, for `--resume` (SET-12)
+
+
+def keep_recipe(directory: Path, files: Sequence[str], params: Mapping[str, str]) -> None:
+    """Write `{"files": [...], "params": {...}}` to `directory/settings.json`, whole: beside it, then renamed over it.
+    The caller gives no secret param."""
+    text = json.dumps({"files": list(files), "params": dict(params)}, indent=2)
+    directory.mkdir(parents=True, exist_ok=True)
+    temporary = directory / f"{RECIPE_FILE}.tmp"
+    temporary.write_text(text)
+    os.replace(temporary, directory / RECIPE_FILE)
+
+
+def read_recipe(directory: Path) -> tuple[list[str], dict[str, str]] | None:
+    """The files and params a run kept, or None when it kept none (an unknown id, or a run from before SET-12)."""
+    file = directory / RECIPE_FILE
+    if not file.is_file():
+        return None
+    data = json.loads(file.read_text())
+    return list(data["files"]), dict(data["params"])

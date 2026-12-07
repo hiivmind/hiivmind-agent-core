@@ -847,3 +847,53 @@ def test_a_missing_backend_setting_still_names_the_backend(tmp_path, monkeypatch
     with pytest.raises(RunCannotStart) as e:
         agent_core.open(FIXTURE / "instance.yaml", backend="needs", settings=[ALPHA], runs=tmp_path / "runs")
     assert str(e.value) == "backend `needs`: settings: missing or invalid: WHAT"
+
+
+# --- the recipe kept with each run, and --resume (SET-12, SET-13) --------------------------------------------------------
+
+async def test_a_sequence_run_keeps_its_recipe_without_secrets(toy, open_harness, asking, tmp_path, monkeypatch):   # SET-12
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "extra.yaml").write_text("{}\n")
+    toy(PLAIN)
+    harness = open_harness(asking.root, settings=[ALPHA, "extra.yaml"], params={"GITHUB_TOKEN": "hunter2", "BRANCH_PREFIX": "mine"})
+    await harness.sequences.run("plain_run", {}, run_id="kept")
+    text = (tmp_path / "runs" / "kept" / "settings.json").read_text()
+    assert json.loads(text) == {"files": [str(ALPHA), str(tmp_path / "extra.yaml")], "params": {"BRANCH_PREFIX": "mine"}}
+    assert "hunter2" not in text                                                        # Review Focus 3
+
+
+def keep(runs, run_id, files, params):
+    (runs / run_id).mkdir(parents=True)
+    (runs / run_id / "settings.json").write_text(json.dumps({"files": [str(f) for f in files], "params": params}))
+
+
+async def test_a_resume_uses_the_stored_recipe_from_any_working_directory(toy, tmp_path, monkeypatch):   # SET-13, E11, Review Focus 1
+    toy(PLAIN)
+    keep(tmp_path / "runs", "r1", [ALPHA], {"BRANCH_PREFIX": "stored"})
+    monkeypatch.chdir(tmp_path)
+    h = agent_core.open(FIXTURE / "instance.yaml", backend="toy", runs=tmp_path / "runs", resume="r1")
+    s = h.instance_settings()
+    assert (s.CORPUS_REPO, s.BRANCH_PREFIX) == ("example/corpus-alpha", "stored")
+
+
+async def test_a_flag_given_on_resume_wins(toy, tmp_path):                                      # Q3
+    toy(PLAIN)
+    keep(tmp_path / "runs", "r1", [ALPHA], {"BRANCH_PREFIX": "stored"})
+    h = agent_core.open(FIXTURE / "instance.yaml", backend="toy", runs=tmp_path / "runs", resume="r1",
+                        params={"BRANCH_PREFIX": "given"})
+    assert h.instance_settings().BRANCH_PREFIX == "given"
+
+
+async def test_a_resume_with_nothing_stored_uses_the_flags_alone(toy, tmp_path):
+    toy(PLAIN)
+    h = agent_core.open(FIXTURE / "instance.yaml", backend="toy", runs=tmp_path / "runs", resume="none", settings=[ALPHA])
+    assert h.instance_settings().CORPUS_REPO == "example/corpus-alpha"
+
+
+async def test_a_resume_whose_stored_file_is_gone_says_so_in_one_line(toy, tmp_path):          # Review Focus 5
+    toy(PLAIN)
+    gone = tmp_path / "gone.yaml"
+    keep(tmp_path / "runs", "r1", [ALPHA, gone], {})
+    with pytest.raises(RunCannotStart) as e:
+        agent_core.open(FIXTURE / "instance.yaml", backend="toy", runs=tmp_path / "runs", resume="r1")
+    assert str(e.value).startswith("settings: ") and "gone.yaml" in str(e.value) and "\n" not in str(e.value)
