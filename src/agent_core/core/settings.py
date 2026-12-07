@@ -9,10 +9,11 @@ class is retrieved with `reinitialise=True`.
 
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, TypeVar, get_args
 
 from mountainash_settings import MountainAshBaseSettings, SettingsParameters, get_settings
-from pydantic import ValidationError
+from pydantic import AliasChoices, SecretBytes, SecretStr, ValidationError
+from pydantic.fields import FieldInfo
 
 from agent_core.contracts.loading import load_module
 from agent_core.core.instance import Instance
@@ -47,16 +48,36 @@ def instance_class(instance: Instance) -> type[MountainAshBaseSettings] | None:
 
 def check_params(params: Mapping[str, str], classes: Iterable[type[MountainAshBaseSettings]]) -> None:
     """Refuse the first param that no class takes, as the library classifies field names and aliases (SET-10, SET-10a).
-    A name the library would take as a recipe control is refused unless a class declares it as a field."""
-    classes = list(classes)
+    A name the library takes as a control of the recipe itself is never a value, so it is refused (review A1)."""
     probe = SettingsParameters(kwargs={k: v for k, v in params.items() if k not in RECIPE_CONTROLS})
     taken: set[str] = set()
     for cls in classes:
         taken |= set(probe.get_attribute_settings_kwargs(cls))
-        taken |= RECIPE_CONTROLS & set(cls.model_fields)
     for name in params:
         if name not in taken:
             raise SettingsError(f"settings: no setting named `{name}`")
+
+
+def _names(name: str, field: FieldInfo) -> set[str]:
+    """The names a field is filled by: its own, and each string of its validation alias."""
+    alias = field.validation_alias
+    choices = alias.choices if isinstance(alias, AliasChoices) else [alias]
+    return {name} | {choice for choice in choices if isinstance(choice, str)}
+
+
+def _is_secret(field: FieldInfo) -> bool:
+    annotation = field.annotation
+    return any(t in (SecretStr, SecretBytes) for t in (annotation, *get_args(annotation)))
+
+
+def secret_params(params: Mapping[str, str], classes: Iterable[type[MountainAshBaseSettings]]) -> frozenset[str]:
+    """The params that fill a secret field (`SecretStr`, `SecretBytes`, or optional of one) of any of `classes` (SET-11)."""
+    secret = set()
+    for cls in classes:
+        for name, field in cls.model_fields.items():
+            if _is_secret(field):
+                secret |= _names(name, field)
+    return frozenset(name for name in params if name in secret)
 
 
 def build_recipe(instance: Instance, files: Sequence[str | Path], params: Mapping[str, str]) -> SettingsParameters:

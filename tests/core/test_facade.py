@@ -8,7 +8,10 @@ from pathlib import Path
 from unittest.mock import ANY
 
 import pytest
-from facade_support import Toy, ToyPerson
+from facade_support import NoSettings, Toy, ToyPerson
+from mountainash_settings import MountainAshBaseSettings
+from pydantic import SecretStr
+from pydantic_settings import SettingsConfigDict
 from support import FIXTURE, FIXTURES, SEQUENCES
 
 import agent_core
@@ -54,7 +57,7 @@ def toy(monkeypatch):
 
     def make(scripts=None, **options) -> Toy:
         backend = Toy(scripts, **options)
-        monkeypatch.setitem(REGISTERED_BACKENDS, "toy", (lambda settings: backend, object))
+        monkeypatch.setitem(REGISTERED_BACKENDS, "toy", (lambda settings: backend, NoSettings))
         return backend
 
     return make
@@ -311,7 +314,7 @@ async def test_a_backend_registered_through_extensions_runs_one_unit_and_the_def
     default = toy(PLAIN)
     other = Toy({"plain": [[("exit", {"outcome": "failed", "outputs": {"reason": "other"}})]]})
     harness = open_harness(FIXTURE, **spike())
-    harness.extensions.register("backend", "other", (lambda settings: other, object))
+    harness.extensions.register("backend", "other", (lambda settings: other, NoSettings))
     assert (await harness.nodes.run("plain", {}, backend="other")).outputs == {"reason": "other"}
     assert (await harness.nodes.run("plain", {})).outputs == {"done_work": "plain-work"}
     assert ([u.name for u in other.units], [u.name for u in default.units]) == (["plain"], ["plain"])
@@ -406,24 +409,23 @@ async def test_the_servers_of_a_node_run_that_raises_are_closed_and_the_next_run
     assert [source.closed for source in backend.sources] == [True, True]
 
 
-async def test_a_setting_changed_between_two_runs_reaches_the_second_run(toy, open_harness, tmp_path):   # TOOL-12
+async def test_a_settings_file_changed_between_two_runs_changes_nothing(toy, open_harness, tmp_path):   # TOOL-12, SET-7a
     file = tmp_path / "now.yaml"
     file.write_text("CORPUS_NAME: one\nCORPUS_PATH: /tmp/one\nCORPUS_REPO: example/one\n")
     toy({"locate": [[("locate", {"source": "polars"})], [("exit", {"outcome": "done", "outputs": {}})]]})
     harness = open_harness(FIXTURE, settings=[file])
     assert (await harness.nodes.run("locate", {"source": "polars"})).outputs == {"path": "/tmp/one/polars"}
     file.write_text("CORPUS_NAME: two\nCORPUS_PATH: /tmp/two\nCORPUS_REPO: example/two\n")
-    assert (await harness.nodes.run("locate", {"source": "polars"})).outputs == {"path": "/tmp/two/polars"}
-    file.write_text("CORPUS_NAME: three\n")   # a file that no longer gives every setting: the run cannot start
-    with pytest.raises(RunCannotStart, match="settings: missing or invalid: CORPUS_REPO"):
-        await harness.nodes.run("locate", {"source": "polars"})
+    assert (await harness.nodes.run("locate", {"source": "polars"})).outputs == {"path": "/tmp/one/polars"}
+    file.write_text("CORPUS_NAME: three\n")   # a file that no longer gives every setting: the values stay as loaded
+    assert (await harness.nodes.run("locate", {"source": "polars"})).outputs == {"path": "/tmp/one/polars"}
 
 
 async def test_close_closes_the_backends_it_made_and_the_servers(toy, open_harness):
     backend = toy(PLAIN)
     other = Toy(PLAIN)
     harness = open_harness(FIXTURE, **spike())
-    harness.extensions.register("backend", "other", (lambda settings: other, object))
+    harness.extensions.register("backend", "other", (lambda settings: other, NoSettings))
     await harness.nodes.run("plain", {})
     await harness.nodes.run("plain", {}, backend="other")
     await harness.close()
@@ -717,7 +719,7 @@ async def test_a_node_run_on_another_backend_resolves_its_servers_through_that_b
     default = toy(PLAIN)
     other = Toy(PLAIN)
     harness = open_harness(FIXTURE, **spike())
-    harness.extensions.register("backend", "other", (lambda settings: other, object))
+    harness.extensions.register("backend", "other", (lambda settings: other, NoSettings))
     await harness.nodes.run("plain", {}, backend="other")
     assert default.served is None and set(other.served) == {"tools", "web"}   # the selected backend's `servers` was called
     await harness.nodes.run("plain", {})
@@ -787,3 +789,61 @@ async def test_a_cancelled_sequence_run_still_closes_its_journal(toy, open_harne
     with pytest.raises(asyncio.CancelledError):
         await harness.sequences.run("plain_run", {})
     assert closed == [True]
+
+
+# --- settings from the harness's recipe (backlog 1) --------------------------------------------------------------------
+
+class BothSettings(MountainAshBaseSettings):
+    model_config = SettingsConfigDict(env_prefix="BOTH_")
+    CORPUS_REPO: str | None = None
+    TOKEN: SecretStr | None = None
+
+
+class Recording(Toy):
+    """A toy backend that keeps the settings it was made with."""
+
+    def __init__(self, settings):
+        super().__init__()
+        self.settings = settings
+
+
+def test_a_backend_setting_is_set_by_a_settings_file(tmp_path):                       # SET-4, REG-5, E1
+    env = tmp_path / "live.env"
+    env.write_text(f"AGENT_CORE_SCRIPTED_SCRIPTS={tmp_path / 'scripts'}\n")
+    h = agent_core.open(FIXTURE / "instance.yaml", backend="scripted", settings=[ALPHA, env], runs=tmp_path / "runs")
+    assert h.backend(None)._settings.SCRIPTS == tmp_path / "scripts"     # the instance class ignored live.env's key
+
+
+def test_a_backend_setting_is_set_by_a_param(tmp_path):                               # E3
+    h = agent_core.open(FIXTURE / "instance.yaml", backend="scripted", settings=[ALPHA], params={"SCRIPTS": str(tmp_path)},
+                        runs=tmp_path / "runs")
+    assert h.backend(None)._settings.SCRIPTS == tmp_path
+
+
+async def test_a_name_both_classes_declare_goes_to_both(tmp_path, monkeypatch):      # Review Focus 2
+    monkeypatch.setitem(REGISTERED_BACKENDS, "both", (Recording, BothSettings))
+    h = agent_core.open(FIXTURE / "instance.yaml", backend="both", settings=[ALPHA], params={"CORPUS_REPO": "both/repo"},
+                        runs=tmp_path / "runs")
+    run = await h.begin(None)
+    try:
+        assert run.settings.CORPUS_REPO == "both/repo" and h.backend(None).settings.CORPUS_REPO == "both/repo"
+    finally:
+        await run.end()
+
+
+def test_a_param_for_a_backends_secret_is_masked(tmp_path, monkeypatch):              # SET-11, Review Focus 3
+    monkeypatch.setitem(REGISTERED_BACKENDS, "both", (Recording, BothSettings))
+    h = agent_core.open(FIXTURE / "instance.yaml", backend="both", settings=[ALPHA],
+                        params={"TOKEN": "hunter2", "BRANCH_PREFIX": "mine"}, runs=tmp_path / "runs")
+    assert h.params == {"TOKEN": "********", "BRANCH_PREFIX": "mine"}
+
+
+def test_a_missing_backend_setting_still_names_the_backend(tmp_path, monkeypatch):   # REG-5, unchanged text
+    class Needs(MountainAshBaseSettings):
+        model_config = SettingsConfigDict(env_prefix="NEEDS_")
+        WHAT: str
+
+    monkeypatch.setitem(REGISTERED_BACKENDS, "needs", (Recording, Needs))
+    with pytest.raises(RunCannotStart) as e:
+        agent_core.open(FIXTURE / "instance.yaml", backend="needs", settings=[ALPHA], runs=tmp_path / "runs")
+    assert str(e.value) == "backend `needs`: settings: missing or invalid: WHAT"

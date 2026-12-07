@@ -5,8 +5,6 @@ from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from pydantic import SecretBytes, SecretStr
-
 from agent_core.contracts.events import Event, ModelRequested, ModelResponded, NodeStarted, RequestPart
 from agent_core.contracts.facade import RunRecord
 from agent_core.contracts.unit import UnitResult
@@ -76,12 +74,9 @@ def failure(node: str, result: UnitResult) -> dict:
     }
 
 
-def masked(params: Mapping[str, str], settings: object | None) -> dict[str, str]:
-    """The params as the record keeps them: a value of a setting that is a secret is not written."""
-    return {
-        key: "********" if isinstance(getattr(settings, key, None), (SecretStr, SecretBytes)) else value
-        for key, value in params.items()
-    }
+def masked(params: Mapping[str, str], secret: Collection[str]) -> dict[str, str]:
+    """The params as the record keeps them: the value of each param in `secret` is not written (SET-11)."""
+    return {key: "********" if key in secret else value for key, value in params.items()}
 
 
 def build(

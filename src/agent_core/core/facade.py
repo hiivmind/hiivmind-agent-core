@@ -10,6 +10,7 @@ name. It closes its servers when it ends, whether or not it raised. It changes n
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import dataclasses
 import json
@@ -18,7 +19,7 @@ import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 
-from pydantic import ValidationError
+from mountainash_settings import SettingsParameters
 
 from agent_core.contracts.backend import Backend
 from agent_core.contracts.context import HandoverRequest
@@ -28,6 +29,7 @@ from agent_core.contracts.facade import Events, Extensions, Nodes, SequenceResul
 from agent_core.contracts.matrix import Feature
 from agent_core.contracts.person import Person, Question
 from agent_core.contracts.policy import NodeState, Policy
+from agent_core.contracts.registry import REGISTERED_BACKENDS
 from agent_core.contracts.resources import ResourceSource
 from agent_core.contracts.topology import Check, FragmentDef, NodeContract
 from agent_core.contracts.unit import DeclaredTools, Intent, Unit, UnitResult
@@ -42,12 +44,19 @@ from agent_core.core.instance import Instance, InstanceError, load_instance
 from agent_core.core.macro import Macro
 from agent_core.core.policy import NodePolicy, QuietPolicy
 from agent_core.core.record import build, failure, masked, new_run_id, notes, now
-from agent_core.core.registry import BackendNotInstalled, UnknownBackend, UnknownProvider
+from agent_core.core.registry import BACKENDS, BackendNotInstalled, UnknownBackend, UnknownProvider
 from agent_core.core.registry import backend as registered_backend
 from agent_core.core.registry import provider as registered_provider
 from agent_core.core.routing import unknown_name
 from agent_core.core.session import Session, SessionPort, WaitingServers, check_topology, new_state
-from agent_core.core.settings import SettingsError, load_settings
+from agent_core.core.settings import (
+    SettingsError,
+    build_recipe,
+    check_params,
+    instance_class,
+    retrieve,
+    secret_params,
+)
 from agent_core.core.templates import TemplateError, render
 
 KINDS = ("backend", "context", "person", "resources", "journal", "store")
@@ -443,9 +452,18 @@ class Harness:
         self.root = instance_yaml.resolve().parent
         self.held: dict[str, dict[str, object]] = {kind: {} for kind in KINDS}   # what a client registered
         self.instance: Instance = load_instance(instance_yaml, self.lookup("resources", "folder")(self.root))
-        self.settings_files, self._params = [str(f) for f in settings], dict(params or {})
-        self.params = masked(self._params, load_settings(self.instance, [Path(f) for f in settings], params))  # now: a bad one stops `open`
         self.backend_name = backend or self.instance.backend
+        given = dict(params or {})
+        self.settings_files = [str(f) for f in settings]   # as given, for the record
+        classes = self.classes()
+        try:
+            check_params(given, classes)
+        except SettingsError:   # a name for a backend not imported yet: look again with every backend the registry has
+            classes = self.classes(every=True)
+            check_params(given, classes)   # a param no class takes stops `open` (SET-10a)
+        self.recipe: SettingsParameters = build_recipe(self.instance, settings, given)
+        self.params = masked(given, secret_params(given, classes))   # as the record keeps them (SET-11)
+        self.instance_settings()   # now: a bad one stops `open`
         self.attended = person is not None and person != "nobody"
         self.runs = (Path(runs) if runs is not None else self.root / "runs").resolve()
         self.hub = EventHub()
@@ -477,18 +495,39 @@ class Harness:
         except UnknownProvider as e:
             raise RunCannotStart(str(e)) from e
 
+    def classes(self, every: bool = False) -> list[type]:
+        """The settings classes a param may go to: the instance's, the default backend's, and each registered backend's;
+        with `every`, also each backend the registry can import, so that the answer does not depend on what this process
+        imported before (SET-10). No backend is made for this."""
+        own = instance_class(self.instance)
+        try:
+            _, default = registered_backend(self.backend_name, self.held["backend"])
+        except (UnknownBackend, BackendNotInstalled) as e:
+            raise RunCannotStart(str(e)) from e
+        if every:
+            for name in BACKENDS:
+                with contextlib.suppress(BackendNotInstalled):
+                    registered_backend(name, self.held["backend"])
+        found = {**REGISTERED_BACKENDS, **self.held["backend"]}.values()
+        return list(dict.fromkeys([*([own] if own is not None else []), default, *(s for _, s in found)]))
+
+    def instance_settings(self) -> object | None:
+        """The instance's settings from the recipe (SET-7), or None when the instance declares none."""
+        cls = instance_class(self.instance)
+        return retrieve(self.recipe, cls) if cls is not None else None
+
     def backend(self, name: str | None) -> Backend:
         """The backend `name`, made once for the harness; None is the default (REG-2)."""
         name = name or self.backend_name
         if name not in self._backends:
             try:
-                cls, settings = registered_backend(name, self.held["backend"])
-                self._backends[name] = cls(settings())  # the backend's settings read their own environment (REG-5)
+                cls, settings_class = registered_backend(name, self.held["backend"])
+                made = retrieve(self.recipe, settings_class)   # from the harness's recipe, as the instance's (REG-5)
             except (UnknownBackend, BackendNotInstalled) as e:
                 raise RunCannotStart(str(e)) from e
-            except ValidationError as e:
-                fields = dict.fromkeys(".".join(str(p) for p in error["loc"]) or "(settings)" for error in e.errors())
-                raise RunCannotStart(f"backend `{name}`: settings: missing or invalid: {', '.join(fields)}") from None
+            except SettingsError as e:
+                raise RunCannotStart(f"backend `{name}`: {e}") from None
+            self._backends[name] = cls(made)
         return self._backends[name]
 
     def require(self, feature: Feature) -> None:
@@ -503,7 +542,7 @@ class Harness:
         declared-tool set (TOOL-16). With a `session`, its node runs are session node runs (design §3.4). The caller calls
         `end` on the run."""
         try:
-            settings = load_settings(self.instance, [Path(f) for f in self.settings_files], self._params)
+            settings = self.instance_settings()
         except SettingsError as e:
             raise RunCannotStart(str(e)) from e
         self.runs.mkdir(parents=True, exist_ok=True)

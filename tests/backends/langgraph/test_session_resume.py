@@ -26,15 +26,14 @@ async def opened(tmp_path, monkeypatch):
     made = []
     empty = tmp_path / "no-scripts"
     empty.mkdir()
-    monkeypatch.setenv("AGENT_CORE_SCRIPTED_SCRIPTS", str(empty))
 
     def make(scripts, person, backend="langgraph"):
         directory = tmp_path / f"scripts-{len(made)}"
         directory.mkdir()
         for node, steps in scripts.items():
             (directory / f"{node}.json").write_text(json.dumps(steps))
-        monkeypatch.setenv("AGENT_CORE_LANGGRAPH_MODEL", f"script:{directory}")
-        made.append(agent_core.open(INSTANCE, backend=backend, runs=tmp_path / "runs", person=person))
+        params = {"SCRIPTS": str(empty), "MODEL": f"script:{directory}"}   # params: settings capture the environment once
+        made.append(agent_core.open(INSTANCE, backend=backend, runs=tmp_path / "runs", person=person, params=params))
         return made[-1]
 
     yield make

@@ -32,7 +32,7 @@ def deliver_scripted(scripts: dict[str, list], directory: Path, monkeypatch=None
     directory.mkdir(parents=True, exist_ok=True)
     for node, steps in scripts.items():
         (directory / f"{node}.json").write_text(json.dumps(steps))
-    return {"AGENT_CORE_SCRIPTED_SCRIPTS": str(directory)}
+    return {"SCRIPTS": str(directory)}
 
 
 def deliver_langgraph(scripts: dict[str, list], directory: Path, monkeypatch, model: str | None = None) -> dict[str, str]:
@@ -42,10 +42,11 @@ def deliver_langgraph(scripts: dict[str, list], directory: Path, monkeypatch, mo
     deliver_scripted(scripts, directory)
     if model is not None:
         monkeypatch.setattr(ScriptProvider, "directory", str(directory), raising=False)
-    return {"AGENT_CORE_LANGGRAPH_MODEL": model or f"script:{directory}"}
+    return {"MODEL": model or f"script:{directory}"}
 
 
-DELIVERY = {"scripted": deliver_scripted, "langgraph": deliver_langgraph}   # backend name -> how its scripts reach it: the environment its settings read
+DELIVERY = {"scripted": deliver_scripted, "langgraph": deliver_langgraph}   # backend name -> how its scripts reach it: the params its settings take
+PREFIX = {"scripted": "AGENT_CORE_SCRIPTED_", "langgraph": "AGENT_CORE_LANGGRAPH_"}   # the same, as a process's environment
 
 
 def pytest_generate_tests(metafunc):
@@ -55,17 +56,15 @@ def pytest_generate_tests(metafunc):
 
 @pytest.fixture
 def delivered(backend_name, tmp_path, monkeypatch):
-    """`delivered(scripts, **options)`: give the backend these scripts, for this process; returns the environment it was
-    given. `options` are the backend's own delivery options (see its `deliver_*`)."""
+    """`delivered(scripts, **options)`: give the backend these scripts; returns the params that tell it where they are.
+    `options` are the backend's own delivery options (see its `deliver_*`). Params, not the environment: a harness's
+    settings capture the environment once per process (SET-7a)."""
     given = 0
 
     def deliver(scripts: dict[str, list], **options) -> dict[str, str]:
         nonlocal given
         given += 1
-        environment = DELIVERY[backend_name](scripts, tmp_path / f"scripts-{given}", monkeypatch, **options)
-        for key, value in environment.items():
-            monkeypatch.setenv(key, value)
-        return environment
+        return DELIVERY[backend_name](scripts, tmp_path / f"scripts-{given}", monkeypatch, **options)
 
     return deliver
 
@@ -78,8 +77,8 @@ async def harness(backend_name, delivered, tmp_path):
     opened = []
 
     def make(scripts: dict[str, list], delivery: dict | None = None, instance: Path | None = None, **options):
-        delivered(scripts, **(delivery or {}))
-        options = {"backend": backend_name, "runs": tmp_path / "runs", **options}
+        params = {**delivered(scripts, **(delivery or {})), **options.pop("params", {})}
+        options = {"backend": backend_name, "runs": tmp_path / "runs", "params": params, **options}
         opened.append(agent_core.open((instance or INSTANCE) / "instance.yaml", **options))
         return opened[-1]
 
@@ -102,7 +101,7 @@ def elsewhere(backend_name, delivered, tmp_path):
     wait for it to end; returns the finished `subprocess.CompletedProcess`. Its runs directory is the harness's."""
 
     def run(scripts: dict[str, list], sequence: str, run_id: str, facts: dict | None = None):
-        environment = delivered(scripts)
+        environment = {PREFIX[backend_name] + key: value for key, value in delivered(scripts).items()}
         command = [
             sys.executable, str(HERE / "elsewhere.py"), str(INSTANCE / "instance.yaml"), backend_name,
             str(tmp_path / "runs"), sequence, run_id, json.dumps(facts or {}),

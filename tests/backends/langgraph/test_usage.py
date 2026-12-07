@@ -23,8 +23,8 @@ async def test_usage_reaches_the_record(tmp_path, monkeypatch):     # SCOPE-7
         {"calls": EXIT, "usage": {"input_tokens": 150, "input_token_details": {"cache_read": 40, "cache_creation": 0}}},
     ]
     (scripts / "lookup.json").write_text(json.dumps(steps))
-    monkeypatch.setenv("AGENT_CORE_LANGGRAPH_MODEL", f"script:{scripts}")
-    h = agent_core.open(CONFORMANCE / "instance" / "instance.yaml", backend="langgraph", runs=tmp_path / "runs")
+    h = agent_core.open(CONFORMANCE / "instance" / "instance.yaml", backend="langgraph", runs=tmp_path / "runs",
+                        params={"MODEL": f"script:{scripts}"})
     try:
         outcome = await h.nodes.run("lookup", {"name": "alpha"})
     finally:

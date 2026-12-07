@@ -10,28 +10,26 @@ from agent_core.cli import main
 TOY = FIXTURES / "instance" / "instance.yaml"
 
 
-def run_cli(tmp_path, capsys):
+def run_cli(tmp_path, capsys, model):
     instance = TOY
     code = main(["job", str(instance), "plain_run", "--settings", str(ALPHA), "--backend", "langgraph",
-                 "--run-dir", str(tmp_path / "run")])
+                 "--run-dir", str(tmp_path / "run"), "--param", f"MODEL={model}"])
     return code, capsys.readouterr().out.splitlines()[-1]
 
 
 def test_a_missing_provider_extra_stops_the_run_before_it_starts(monkeypatch, tmp_path, capsys):    # MOD-3, example 5
-    monkeypatch.setenv("AGENT_CORE_LANGGRAPH_MODEL", "openai:gpt-6-luna")
     import importlib.util
 
     real = importlib.util.find_spec
     monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: None if name == "langchain_openai" else real(name, *a))
-    assert run_cli(tmp_path, capsys) == (
+    assert run_cli(tmp_path, capsys, "openai:gpt-6-luna") == (
         2, "error: the model provider openai needs the extra agent-core[openai], which is not installed",
     )
 
 
 @pytest.mark.parametrize("model", ["claude-haiku-5-5", "mistral:large", ":x", "anthropic:"])
 def test_a_model_setting_without_a_known_provider_stops_the_run_before_it_starts(monkeypatch, tmp_path, capsys, model):  # Review Focus 1
-    monkeypatch.setenv("AGENT_CORE_LANGGRAPH_MODEL", model)
-    assert run_cli(tmp_path, capsys) == (
+    assert run_cli(tmp_path, capsys, model) == (
         2, "error: the setting MODEL must be `provider:model` with a provider of: anthropic, openai",
     )
 
