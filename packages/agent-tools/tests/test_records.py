@@ -297,3 +297,25 @@ def test_a_record_without_its_key_field_is_listed_under_none():
     s = DocumentStore((Document("d", (Collection("tags", Tag, key="name", codec=Sparse(Tag)),)),),
                       load=lambda root: {"d": {"tags": (Tag(None, "x"), Tag("a"))}}, save=Disk().save)
     assert s.list(ROOT, "d.tags") == [(None, {"note": "x"}), ("a", {"name": "a", "note": ""})]
+
+
+def test_a_refused_batch_leaves_the_loaded_documents_as_they_were():
+    held = {"shelf": shelf(), "catalogue": catalogue()}
+    s = DocumentStore(store(Disk()).documents, load=lambda root: held, save=Disk().save)
+    s.apply(ROOT, [Operation("create", "catalogue.genres", "crime", {"label": "Crime"}),
+                   Operation("update", "shelf.books", "999", {"year": 1})])
+    assert held == {"shelf": shelf(), "catalogue": catalogue()}
+
+
+def test_values_that_are_not_a_mapping_are_refused(disk):
+    for values in (42, False, [{"title": "X"}], {1: "x"}):
+        result = store(disk).apply(ROOT, [{"op": "update", "collection": "shelf.books", "key": "111", "values": values}])
+        assert result == Applied(ok=False, failed=0, reason="shelf.books 111: values are a mapping of field names")
+
+
+def test_a_key_part_that_is_not_a_string_is_refused(disk):
+    for key in (["111", "sequel", 7], ["111", None, "222"]):
+        result = store(disk).apply(ROOT, [{"op": "create", "collection": "shelf.links", "key": key}])
+        assert result == Applied(ok=False, failed=0, reason="shelf.links: a key is from_id, kind, to_id")
+    assert store(disk).apply(ROOT, [{"op": "delete", "collection": "shelf.books", "key": 111}]) == Applied(
+        ok=False, failed=0, reason="shelf.books: a key is isbn")

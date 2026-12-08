@@ -139,7 +139,7 @@ class DocumentStore:
 
     def apply(self, root: Path, operations: Iterable[Operation | Mapping[str, Any]]) -> Applied:
         """Every operation in order, then one `save` of the changed documents; nothing saved if one is refused."""
-        documents = self.load(root)
+        documents = dict(self.load(root))  # the store's own copy: a refused batch leaves what load returned as it was
         changed: set[str] = set()
         count = 0
         for count, raw in enumerate(operations, 1):
@@ -174,7 +174,7 @@ def _key(name: str, collection: Collection, key: Key | list[str]) -> Key:
     """`key` as the collection's records carry it: a string, or a tuple as long as the key's fields."""
     fields = collection.key_fields
     if len(fields) > 1:
-        if isinstance(key, (list, tuple)) and len(key) == len(fields):
+        if isinstance(key, (list, tuple)) and len(key) == len(fields) and all(isinstance(p, str) for p in key):
             return tuple(key)
     elif isinstance(key, str):
         return key
@@ -212,7 +212,7 @@ def _operation(raw: Mapping[str, Any]) -> Operation:
 
 def _change(root: Path, operation: Operation, collection: Collection, current: Any) -> Any:
     """The collection's new value after `operation`; `_Refused` if the operation cannot apply."""
-    name, values, codec = operation.collection, operation.values or {}, collection.codec
+    name, values, codec = operation.collection, operation.values, collection.codec
     if operation.op not in ("create", "update", "delete"):
         raise _Refused(f"{name}: no op {operation.op}")
     key = _key(name, collection, operation.key)
@@ -225,6 +225,10 @@ def _change(root: Path, operation: Operation, collection: Collection, current: A
     where = f"{name} {_show(key)}"
     if operation.op == "delete":
         return _rebuilt(collection, current, [(each, record) for each, record in records if each != key])
+    if values is None:
+        values = {}
+    if not isinstance(values, Mapping) or not all(isinstance(field, str) for field in values):
+        raise _Refused(f"{where}: values are a mapping of field names")
     if unknown := sorted(set(values) - codec.fields):
         raise _Refused(f"{where}: unknown field {', '.join(unknown)}")
     parts = dict(zip(collection.key_fields, (key,) if isinstance(key, str) else key))
