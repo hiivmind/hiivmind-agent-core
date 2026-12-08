@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 import agent_tools.records as records
-from agent_tools.records import Collection, Document, DocumentStore
+from agent_tools.records import Applied, Collection, Document, DocumentStore, Operation
 
 ROOT = Path("/the-store")
 
@@ -144,3 +144,132 @@ def test_the_module_imports_nothing_from_agent_core():
     imported = {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
     imported |= {node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
     assert not [name for name in imported if name.split(".")[0] == "agent_core"]
+
+
+def create_book(isbn="333", **values):
+    return Operation("create", "shelf.books", isbn, {"title": "Ubik", **values})
+
+
+def test_create_adds_a_record_and_saves_its_document_once(disk):
+    result = store(disk).apply(ROOT, [create_book()])
+    assert result == Applied(ok=True, applied=1, changed=("shelf",))
+    assert len(disk.saves) == 1
+    assert store(disk).get(ROOT, "shelf.books", "333") == {"isbn": "333", "title": "Ubik", "year": 0, "tags": ()}
+
+
+def test_create_refuses_an_existing_key(disk):
+    assert store(disk).apply(ROOT, [create_book("111")]) == Applied(ok=False, failed=0, reason="shelf.books: 111 exists")
+    assert disk.saves == []
+
+
+def test_update_changes_only_the_named_fields(disk):
+    store(disk).apply(ROOT, [Operation("update", "shelf.books", "111", {"year": 1966})])
+    assert store(disk).get(ROOT, "shelf.books", "111") == {"isbn": "111", "title": "Dune", "year": 1966, "tags": ("sf",)}
+
+
+def test_update_and_delete_refuse_an_absent_key(disk):
+    for op in ("update", "delete"):
+        result = store(disk).apply(ROOT, [Operation(op, "shelf.books", "999", {"year": 1} if op == "update" else {})])
+        assert result == Applied(ok=False, failed=0, reason="shelf.books: 999 is absent")
+    assert disk.saves == []
+
+
+def test_delete_removes_the_record(disk):
+    assert store(disk).apply(ROOT, [Operation("delete", "shelf.links", ["111", "sequel", "222"])]).ok
+    assert store(disk).list(ROOT, "shelf.links") == []
+
+
+def test_a_refusal_writes_nothing_even_after_an_earlier_success(disk):
+    result = store(disk).apply(ROOT, [
+        Operation("create", "catalogue.genres", "crime", {"label": "Crime"}),
+        Operation("update", "shelf.books", "999", {"year": 1}),
+    ])
+    assert result == Applied(ok=False, failed=1, reason="shelf.books: 999 is absent")
+    assert disk.saves == []
+    assert store(disk).get(ROOT, "catalogue.genres", "crime") is None
+
+
+def test_a_later_operation_sees_an_earlier_one_in_the_same_batch(disk):
+    result = store(disk).apply(ROOT, [create_book(), Operation("update", "shelf.books", "333", {"year": 1969})])
+    assert result.ok
+    assert store(disk).get(ROOT, "shelf.books", "333")["year"] == 1969
+
+
+def test_two_documents_changed_are_saved_in_one_call(disk):
+    result = store(disk).apply(ROOT, [create_book(), Operation("create", "catalogue.genres", "crime", {"label": "Crime"})])
+    assert result == Applied(ok=True, applied=2, changed=("catalogue", "shelf"))
+    assert len(disk.saves) == 1
+
+
+def test_an_unknown_field_is_refused(disk):
+    result = store(disk).apply(ROOT, [Operation("update", "shelf.books", "111", {"colour": "red"})])
+    assert result == Applied(ok=False, failed=0, reason="shelf.books 111: unknown field colour")
+
+
+def test_a_wrong_type_is_refused_with_the_codecs_message(disk):
+    result = store(disk).apply(ROOT, [Operation("update", "shelf.books", "111", {"year": "late"})])
+    assert not result.ok and result.reason.startswith("shelf.books 111: year: ")
+
+
+def test_an_update_cannot_change_a_key_field(disk):
+    result = store(disk).apply(ROOT, [Operation("update", "shelf.links", ["111", "sequel", "222"], {"kind": "prequel"})])
+    assert result == Applied(ok=False, failed=0, reason="shelf.links: kind is part of the key; delete and create instead")
+
+
+def test_a_create_whose_values_contradict_its_key_is_refused(disk):
+    result = store(disk).apply(ROOT, [Operation("create", "shelf.books", "333", {"isbn": "222", "title": "Ubik"})])
+    assert result == Applied(ok=False, failed=0, reason="shelf.books: isbn 222 does not match the key 333")
+
+
+def test_create_sets_the_key_fields_from_the_key(disk):
+    store(disk).apply(ROOT, [Operation("create", "shelf.links", ["222", "cites", "111"], {"note": "n"})])
+    assert store(disk).get(ROOT, "shelf.links", ["222", "cites", "111"]) == {
+        "from_id": "222", "kind": "cites", "to_id": "111", "note": "n"}
+
+
+def test_derive_fills_values_on_create_only(disk):
+    def untitled(values, key, root):
+        return {"title": f"Untitled {key}", **values}
+
+    s = store(disk, books={"derive": untitled})
+    s.apply(ROOT, [Operation("create", "shelf.books", "333", {})])
+    assert s.get(ROOT, "shelf.books", "333")["title"] == "Untitled 333"
+    s.apply(ROOT, [Operation("update", "shelf.books", "111", {"year": 1})])
+    assert s.get(ROOT, "shelf.books", "111")["title"] == "Dune"
+
+
+def test_a_derive_that_cannot_derive_refuses(disk):
+    def needs_title(values, key, root):
+        raise ValueError("title is required")
+
+    result = store(disk, books={"derive": needs_title}).apply(ROOT, [Operation("create", "shelf.books", "333", {})])
+    assert result == Applied(ok=False, failed=0, reason="shelf.books 333: title is required")
+
+
+def test_create_in_an_absent_collection_starts_it():
+    disk = Disk({"shelf": Shelf(books=None), "catalogue": Catalogue(genres=None)})
+    assert store(disk).apply(ROOT, [create_book(), Operation("create", "catalogue.genres", "sf", {"label": "SF"})]).ok
+    assert [key for key, _ in store(disk).list(ROOT, "shelf.books")] == ["333"]
+    assert store(disk).get(ROOT, "catalogue.genres", "sf") == {"label": "SF", "tags": ()}
+
+
+def test_apply_does_not_run_the_rules(disk):
+    def broken(root):
+        raise AssertionError("apply ran the rules")
+
+    assert store(disk, rules=broken).apply(ROOT, [create_book()]).ok
+
+
+def test_operations_may_be_mappings(disk):
+    result = store(disk).apply(ROOT, [{"op": "delete", "collection": "shelf.books", "key": "222"}])
+    assert result == Applied(ok=True, applied=1, changed=("shelf",))
+
+
+def test_a_malformed_operation_is_refused_not_raised(disk):
+    for operation, reason in [
+        ({"op": "rename", "collection": "shelf.books", "key": "111"}, "shelf.books: no op rename"),
+        ({"op": "delete", "collection": "shelf.nope", "key": "111"}, "no collection shelf.nope"),
+        ({"op": "delete", "collection": "shelf.links", "key": "111"}, "shelf.links: a key is from_id, kind, to_id"),
+        ({"op": "delete", "key": "111"}, "an operation has op, collection, key and values"),
+    ]:
+        assert store(disk).apply(ROOT, [operation]) == Applied(ok=False, failed=0, reason=reason)
