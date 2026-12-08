@@ -14,8 +14,8 @@ members = [
     "agent-tools",
 ]
 overrides = [
-    { name = "mountainash-auth-client", git = "ssh://git@github.com/mountainash-io/mountainash-auth-client.git?rev=009d7ed51c17632e916f9530a7adcb4e4120788f" },
-    { name = "mountainash-settings", git = "ssh://git@github.com/mountainash-io/mountainash-settings.git?rev=7a4b43bf4789b43a808ca1520012fc413d221e64" },
+    { name = "mountainash-auth-client", specifier = ">=0.1,<0.2" },
+    { name = "mountainash-settings", specifier = ">=0.1,<0.2" },
 ]
 
 [[package]]
@@ -68,8 +68,8 @@ requires-dist = [
     { name = "langgraph", marker = "extra == 'langgraph'", specifier = ">=1.2,<2" },
     { name = "langgraph-checkpoint-sqlite", marker = "extra == 'langgraph'", specifier = ">=3,<4" },
     { name = "mcp", specifier = ">=1.30,<2" },
-    { name = "mountainash-auth-openai", marker = "extra == 'openai'", git = "ssh://git@github.com/mountainash-io/mountainash-auth-openai.git?rev=16b378a893b3560556592147ed87bc927b204c93" },
-    { name = "mountainash-settings", git = "ssh://git@github.com/mountainash-io/mountainash-settings.git?rev=7a4b43bf4789b43a808ca1520012fc413d221e64" },
+    { name = "mountainash-auth-openai", marker = "extra == 'openai'", git = "https://github.com/mountainash-io/mountainash-auth-openai.git?rev=16b378a893b3560556592147ed87bc927b204c93" },
+    { name = "mountainash-settings", specifier = ">=0.1,<0.2" },
     { name = "openai", marker = "extra == 'openai'", specifier = ">=2,<3" },
     { name = "pydantic", specifier = ">=2" },
     { name = "pyyaml" },
@@ -1050,18 +1050,24 @@ wheels = [
 [[package]]
 name = "mountainash-auth-client"
 version = "0.1.0"
-source = { git = "ssh://git@github.com/mountainash-io/mountainash-auth-client.git?rev=009d7ed51c17632e916f9530a7adcb4e4120788f#009d7ed51c17632e916f9530a7adcb4e4120788f" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
+    { name = "anyio" },
+    { name = "certifi" },
     { name = "httpx" },
     { name = "mountainash-settings" },
     { name = "pydantic" },
     { name = "strenum" },
 ]
+sdist = { url = "https://files.pythonhosted.org/packages/e8/63/d2f6f2b9975455cf330157019c132edeeea4838e871786ea538d92c05ffb/mountainash_auth_client-0.1.0.tar.gz", hash = "sha256:cbd3a2707fea9638f952b3ae54ac9f28a1f5b92efdd51030fcb91dd5912c9e87", size = 46608, upload-time = "2026-12-07T04:27:16.951Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6b/68/4d320f90a6d1faa772b78bcb862d96f0c14513cf3604d2ecda35fce99ebf/mountainash_auth_client-0.1.0-py3-none-any.whl", hash = "sha256:59b2863b4d106ce53b6a6ad56af8f4d3eb1dbba1f4a28902ada2c32b3ed1e158", size = 56108, upload-time = "2026-12-07T04:27:15.595Z" },
+]
 
 [[package]]
 name = "mountainash-auth-openai"
 version = "0.1.0"
-source = { git = "ssh://git@github.com/mountainash-io/mountainash-auth-openai.git?rev=16b378a893b3560556592147ed87bc927b204c93#16b378a893b3560556592147ed87bc927b204c93" }
+source = { git = "https://github.com/mountainash-io/mountainash-auth-openai.git?rev=16b378a893b3560556592147ed87bc927b204c93#16b378a893b3560556592147ed87bc927b204c93" }
 dependencies = [
     { name = "httpx" },
     { name = "mountainash-auth-client" },
@@ -1073,13 +1079,17 @@ dependencies = [
 [[package]]
 name = "mountainash-settings"
 version = "0.1.0"
-source = { git = "ssh://git@github.com/mountainash-io/mountainash-settings.git?rev=7a4b43bf4789b43a808ca1520012fc413d221e64#7a4b43bf4789b43a808ca1520012fc413d221e64" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pyyaml" },
     { name = "typing-extensions" },
     { name = "universal-pathlib" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/fa/3e/6d39eae777a29b700df8ec024d1e60b0c8bb527d9bc7045054824ead8b6f/mountainash_settings-0.1.0.tar.gz", hash = "sha256:5eaf1c5fbf0c5ec3f7cc459619199dbd02543b5f1f041ae36ae86d6364f4d7da", size = 80329, upload-time = "2026-12-07T04:24:39.667Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/81/2a/6463e93fac6f504170e41a411f2a006208da1780de4e7bc632f8b127572e/mountainash_settings-0.1.0-py3-none-any.whl", hash = "sha256:9dcf3239fb993ea7e5df66b55551ef6aa977a731438e23e100ff363cf39afe3d", size = 96975, upload-time = "2026-12-07T04:24:38.133Z" },
 ]
 
 [[package]]

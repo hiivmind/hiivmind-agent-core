@@ -63,13 +63,16 @@ An instance is a directory with `instance.yaml` (name, entry, policy, backend, s
 
 ## Install
 
-Python 3.12 or later. The settings library `mountainash-settings` is pinned to a revision in `pyproject.toml` until it is published.
+Python 3.12 or later. `mountainash-settings` comes from PyPI. `mountainash-auth-openai`, needed by the `openai` extra for `CREDENTIAL=account`, is not on PyPI yet: `pyproject.toml` takes it from its repository at a revision.
 
-`uv` does not apply the `[tool.uv.sources]` of agent-core to a project that depends on it. A project that depends on agent-core by path must repeat the source of `mountainash-settings` in its own `pyproject.toml`, or `uv sync` cannot resolve it:
+`uv` does not apply the `[tool.uv.sources]` of agent-core to a project that depends on it. A project that installs agent-core with the `openai` extra must repeat that source, and the override that takes its siblings from PyPI, in its own `pyproject.toml`:
 
 ```toml
 [tool.uv.sources]
-mountainash-settings = { git = "ssh://git@github.com/mountainash-io/mountainash-settings.git", rev = "7a4b43bf4789b43a808ca1520012fc413d221e64" }
+mountainash-auth-openai = { git = "https://github.com/mountainash-io/mountainash-auth-openai.git", rev = "16b378a893b3560556592147ed87bc927b204c93" }
+
+[tool.uv]
+override-dependencies = ["mountainash-auth-client>=0.1,<0.2", "mountainash-settings>=0.1,<0.2"]
 ```
 
 ```bash
