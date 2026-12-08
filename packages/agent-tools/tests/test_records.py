@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 import agent_tools.records as records
-from agent_tools.records import Applied, Collection, Document, DocumentStore, Issue, Operation
+from agent_tools.records import Applied, Collection, DataclassCodec, Document, DocumentStore, Issue, Operation
 
 ROOT = Path("/the-store")
 
@@ -278,3 +278,22 @@ def test_a_malformed_operation_is_refused_not_raised(disk):
 def test_validate_returns_the_rules_issues(disk):
     found = [Issue("shelf", "has-title", "error", "222 has no title"), Issue("catalogue", "used", "warning", "crime is unused")]
     assert store(disk, rules=lambda root: found).validate(ROOT) == found
+
+
+@dataclass(frozen=True)
+class Tag:
+    name: str | None = None
+    note: str = ""
+
+
+class Sparse(DataclassCodec):
+    """A codec that leaves out the fields that are None, as a YAML document's writer may."""
+
+    def to_data(self, record):
+        return {k: v for k, v in super().to_data(record).items() if v is not None}
+
+
+def test_a_record_without_its_key_field_is_listed_under_none():
+    s = DocumentStore((Document("d", (Collection("tags", Tag, key="name", codec=Sparse(Tag)),)),),
+                      load=lambda root: {"d": {"tags": (Tag(None, "x"), Tag("a"))}}, save=Disk().save)
+    assert s.list(ROOT, "d.tags") == [(None, {"note": "x"}), ("a", {"name": "a", "note": ""})]

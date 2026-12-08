@@ -195,7 +195,7 @@ def _records(collection: Collection, value: Any) -> list[tuple[Key, Any]]:
     keyed = []
     for record in value:
         data = collection.codec.to_data(record)
-        keyed.append((data[fields[0]] if len(fields) == 1 else tuple(data[f] for f in fields), record))
+        keyed.append((data.get(fields[0]) if len(fields) == 1 else tuple(data.get(f) for f in fields), record))
     return keyed
 
 
