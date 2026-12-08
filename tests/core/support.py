@@ -1,4 +1,3 @@
-import shutil
 from pathlib import Path
 
 from agent_core.core.instance import load_instance

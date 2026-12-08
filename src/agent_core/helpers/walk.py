@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable, Mapping
 
 from agent_core.contracts.errors import ProviderRefused, ProviderUnavailable
 from agent_core.contracts.registry import register
-from agent_core.contracts.topology import END, FanOut, FragmentDef, Link, Step
+from agent_core.contracts.topology import END, FanOut, FragmentDef, Link
 from agent_core.contracts.unit import UnitResult
 from agent_core.contracts.values import DONE, FAILED, HarnessReason
 from agent_core.contracts.walk import StepRef, WalkPort, WalkResult

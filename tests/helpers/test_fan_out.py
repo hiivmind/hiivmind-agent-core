@@ -1,13 +1,12 @@
 """The fan-out (design §4.3): one run of a node per item of a list."""
 
 import asyncio
-import dataclasses
 
 import pytest
 from walking import Nodes, names
 
 from agent_core.contracts.errors import ProviderRefused, ProviderUnavailable, ToolServerError
-from agent_core.contracts.topology import END, FanOut, SequenceDef, Step
+from agent_core.contracts.topology import END, FanOut, SequenceDef
 from agent_core.contracts.walk import StepRef
 from agent_core.helpers.walk import SequenceError
 
