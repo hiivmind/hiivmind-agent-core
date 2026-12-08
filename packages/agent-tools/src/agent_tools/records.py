@@ -158,6 +158,10 @@ class DocumentStore:
         names = self.save(root, {name: documents[name] for name in sorted(changed)}) if changed else ()
         return Applied(ok=True, applied=count, changed=tuple(names))
 
+    def validate(self, root: Path) -> list[Issue]:
+        """The issues the domain's rules find; the engine adds none."""
+        return list(self.rules(root))
+
     def _collection(self, name: str) -> tuple[Document, Collection]:
         for document in self.documents:
             for collection in document.collections:

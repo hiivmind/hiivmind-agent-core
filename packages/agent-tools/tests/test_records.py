@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 import agent_tools.records as records
-from agent_tools.records import Applied, Collection, Document, DocumentStore, Operation
+from agent_tools.records import Applied, Collection, Document, DocumentStore, Issue, Operation
 
 ROOT = Path("/the-store")
 
@@ -273,3 +273,8 @@ def test_a_malformed_operation_is_refused_not_raised(disk):
         ({"op": "delete", "key": "111"}, "an operation has op, collection, key and values"),
     ]:
         assert store(disk).apply(ROOT, [operation]) == Applied(ok=False, failed=0, reason=reason)
+
+
+def test_validate_returns_the_rules_issues(disk):
+    found = [Issue("shelf", "has-title", "error", "222 has no title"), Issue("catalogue", "used", "warning", "crime is unused")]
+    assert store(disk, rules=lambda root: found).validate(ROOT) == found
