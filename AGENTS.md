@@ -28,5 +28,5 @@ Hatch owns every environment; `pyproject.toml` declares them under `[tool.hatch.
 - `hatch run test:test [args]`: the tests of the core and of `packages/agent-tools`; no model (`-m 'not model'`).
 - `hatch run ruff:check`.
 - The `test` environment installs `agent-tools` from `packages/agent-tools` as a copy, not editable: after changing `agent-tools`, run `hatch env remove test` before its tests.
-- A dependency changes in `pyproject.toml`; hatch syncs the environment on the next `hatch run`.
+- A dependency changes in `pyproject.toml`; hatch syncs the environment on the next `hatch run`. No lock file is kept: `uv.lock` is ignored.
 - Run only the test files a change touches; the full suite once, before a pull request. CI runs it on every pull request, in two shards.

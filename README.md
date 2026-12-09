@@ -76,8 +76,10 @@ override-dependencies = ["mountainash-auth-client>=0.1,<0.2", "mountainash-setti
 ```
 
 ```bash
-uv sync    # the core, the test tools and the shell server
+hatch env create test    # the core with every provider, the test tools and the shell server
 ```
+
+Hatch owns the environments (`[tool.hatch.envs]` in `pyproject.toml`); no lock file is kept.
 
 ## Models and credentials (LangGraph backend)
 
@@ -93,8 +95,8 @@ uv sync    # the core, the test tools and the shell server
 Sign in once, in a browser; the token is refreshed without a person after that:
 
 ```bash
-uv run mountainash-auth-openai sign-in --application hiivmind-agent-core
-uv run mountainash-auth-openai status --application hiivmind-agent-core
+hatch run test:mountainash-auth-openai sign-in --application hiivmind-agent-core
+hatch run test:mountainash-auth-openai status --application hiivmind-agent-core
 AGENT_CORE_LANGGRAPH_MODEL=openai:gpt-6-luna AGENT_CORE_LANGGRAPH_CREDENTIAL=account agent-core job instance.yaml <sequence>
 ```
 
