@@ -23,6 +23,7 @@ from agent_core.contracts.values import DONE, FAILED, HarnessReason, Message, Mo
 from agent_core.core.checks import StateView, written
 from agent_core.core.functions import tool_schema
 from agent_core.core.instance import NodeDef
+from agent_core.core.threads import in_thread
 
 if TYPE_CHECKING:
     from agent_core.core.functions import FunctionTool
@@ -147,7 +148,7 @@ class NodePolicy:
                     return CallResult(argument_errors(name, e), error=True)
             return await verb.body(self, args, state)
         if name in self._functions:
-            return self._function(self._functions[name], args, state)
+            return await self._function(self._functions[name], args, state)
         return await self._server(name, args)
 
     def _update(self, writes: list[tuple[str, object]]) -> StateUpdate | None:
@@ -165,12 +166,12 @@ class NodePolicy:
                 values[key] = value
         return StateUpdate(inputs=inputs, values=values, outputs=outputs, session=session)
 
-    def _function(self, tool: "FunctionTool", args: dict, state: NodeState) -> CallResult:
+    async def _function(self, tool: "FunctionTool", args: dict, state: NodeState) -> CallResult:
         seen = _view(state)
         before = copy.deepcopy(dict(seen))
         given = {"settings": self._settings, "state": seen}
-        try:
-            value = tool.fn(**args, **{n: given[n] for n in tool.filled})
+        try:   # in a thread, so that a slow function stalls only this unit (RT-4)
+            value = await in_thread(tool.fn, **args, **{n: given[n] for n in tool.filled})
         except Exception as e:  # nothing it wrote is kept (TOOL-12, TOOL-11a)
             return CallResult(f"error: {tool.name} raised {type(e).__name__}: {e}", error=True)
         text = _text(value)

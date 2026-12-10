@@ -12,11 +12,12 @@ from agent_core.core.macro import Macro
 
 async def main(a) -> None:
     topo, toy = topology(), Toy(a.log, a.die_in)
-    journal = provider("journal", "dbos")(a.db, "macro", a.id)
+    journal = provider("journal", "dbos")(a.db, "macro")
     macro = Macro(topo, backends=lambda name: toy, default_backend="toy", make_unit=make_unit(topo),
                   journal=journal, call_tool=no_tool, check=no_check)
     await macro.start(a.id, a.sequence, {})
     await journal.close()
+    type(journal).shutdown()
 
 
 if __name__ == "__main__":

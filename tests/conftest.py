@@ -2,6 +2,8 @@
 
 import pytest
 
+import agent_core
+
 
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(items):
@@ -17,3 +19,10 @@ def fixture_run_dir(tmp_path, monkeypatch):
     directory.mkdir()
     monkeypatch.setenv("AGENT_CORE_RUN_DIR", str(directory))
     return directory
+
+
+@pytest.fixture(autouse=True)
+async def process_runtime():
+    """Each test has its own loop and journal: DBOS, one per process, ends with the test (runtime design §3.1)."""
+    yield
+    agent_core.shutdown()

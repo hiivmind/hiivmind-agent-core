@@ -94,7 +94,7 @@ async def test_a_resumed_run_reenters_the_running_step_with_continue(tmp_path): 
     assert code == 3
     assert [(u["name"], u["intent"], u["thread"]) for u in first] == [("first", "start", "r1/1/0/1"), ("tail", "start", "r1/2/0/1")]
     toy = Toy(tmp_path / "second.log")
-    journal = provider("journal", "dbos")(journal_file, "macro", "r1")
+    journal = provider("journal", "dbos")(journal_file, "macro")
     try:
         result = await macro_of(toy, journal).resume("r1")
     finally:
@@ -108,7 +108,7 @@ async def test_a_resumed_run_sees_the_unit_result_a_finished_step_recorded(tmp_p
     journal_file = tmp_path / "journal.sqlite"
     die_in_tail(tmp_path, journal_file)
     toy = Toy(tmp_path / "second.log")
-    journal = provider("journal", "dbos")(journal_file, "macro", "r1")
+    journal = provider("journal", "dbos")(journal_file, "macro")
     try:
         result = await macro_of(toy, journal).resume("r1")
         from dbos import DBOS
@@ -119,3 +119,48 @@ async def test_a_resumed_run_sees_the_unit_result_a_finished_step_recorded(tmp_p
     assert result["trail"][0] == {"step": 1, "name": "first", "outcome": "done"}
     assert result["facts"]["first_done"] == "yes"   # from the `UnitResult` of `first`, run by the first process
     assert recorded["first"] == RESULTS["first"]   # DBOS gives back the `UnitResult` it was given
+
+
+async def test_a_resume_cancelled_while_queued_can_be_resumed_again(tmp_path):   # final review 1, RESUME-3
+    from dbos import DBOS
+
+    journal_file = tmp_path / "journal.sqlite"
+    die_in_tail(tmp_path, journal_file)
+    journal = provider("journal", "dbos")(journal_file, "macro")
+    waiting = asyncio.ensure_future(macro_of(Toy(tmp_path / "second.log"), journal).resume("r1"))
+    for _ in range(200):   # until the resume is queued, and before the queue runs it
+        await asyncio.sleep(0.01)
+        try:
+            status = await DBOS.get_workflow_status_async("r1")
+        except Exception:   # DBOS is not launched yet
+            continue
+        if status is not None and status.status == "ENQUEUED":
+            break
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    await asyncio.sleep(2)   # the queue, which polls each second, would have taken it by now
+    toy = Toy(tmp_path / "third.log")
+    result = await macro_of(toy, journal).resume("r1")
+    assert result["end"] == "done" and [u.name for u in toy.units] == ["tail"]
+
+
+async def test_a_failed_queue_registration_is_made_again_by_the_next_run(tmp_path, monkeypatch):   # final review 3
+    from dbos import DBOS
+
+    from agent_core.journals import dbos as journal_module
+
+    register = DBOS.register_queue_async
+    calls = []
+
+    async def failing_once(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 1:
+            raise RuntimeError("the database is busy")
+        return await register(*args, **kwargs)
+
+    monkeypatch.setattr(DBOS, "register_queue_async", failing_once)
+    with pytest.raises(RuntimeError, match="busy"):
+        await journal_module._launched(tmp_path / "journal.sqlite", "macro")
+    queue = await journal_module._launched(tmp_path / "journal.sqlite", "macro")
+    assert len(calls) == 2 and calls[1][0] == queue

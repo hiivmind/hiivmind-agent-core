@@ -2,6 +2,10 @@
 
 The walk calls `Steps`; a `RunJournal` runs the walk and decides what each step does
 on a resume. No provider type appears here (LAYER-2).
+
+A harness makes one journal for its life and closes it when it closes. A journal class may keep something for the
+whole process (DBOS is one per process); it then has a classmethod `shutdown()` that ends it, which
+`agent_core.shutdown()` calls when the process ends (runtime design §3.1, RT-1).
 """
 
 from collections.abc import Awaitable, Callable

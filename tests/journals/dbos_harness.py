@@ -36,7 +36,7 @@ async def main(a) -> None:
         last = await steps.step("c", lambda: work("c"))
         return {"name": name, "facts": facts, "results": [first, *rest, last]}
 
-    journal = provider("journal", "dbos")(a.db, "harness", a.id)
+    journal = provider("journal", "dbos")(a.db, "harness")
     out: dict = {}
     try:
         if a.mode == "start":
@@ -53,6 +53,7 @@ async def main(a) -> None:
     except Exception as e:
         out["steps_error"] = f"{type(e).__name__}: {e}"
     await journal.close()
+    type(journal).shutdown()
     print(json.dumps(out, default=repr))
 
 

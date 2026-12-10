@@ -183,3 +183,24 @@ async def test_a_resumed_sequence_that_waits_again_returns_waiting(harness, tmp_
     answered = await harness(scripts, person=ScriptedPerson(["x", "y", None])).sessions.resume(SESSION)
     assert answered.state == "waiting" and answered.facts["total"] == 7
     assert {"sequence": "pairs", "inputs": {"names": ["alpha", "beta"]}, "end": "done"} in transcript(tmp_path)
+
+
+class ExecutorPerson(ScriptedPerson):
+    """Hears through the loop's default executor, as `TerminalPerson` reads stdin."""
+
+    async def hear(self):
+        import asyncio
+        import time
+
+        await asyncio.get_running_loop().run_in_executor(None, time.sleep, 0)
+        return await super().hear()
+
+
+@pytest.mark.feature("F6")
+async def test_a_session_runs_two_sequences_and_hears_between_them(harness, tmp_path):   # runtime design E1, RT-1
+    saved(tmp_path, {}, "look up alpha and count")
+    enter = [["enter", {"node": "lookup_then_count", "inputs": {"name": "alpha"}}]]
+    scripts = {"@routing": [enter, enter], "lookup": LOOKUP * 2, "count": COUNT * 2}   # two runs of each
+    resumed = await harness(scripts, person=ExecutorPerson(["and again", None])).sessions.resume(SESSION)
+    assert [e["end"] for e in transcript(tmp_path) if "sequence" in e] == ["done", "done"]
+    assert resumed.state == "waiting"

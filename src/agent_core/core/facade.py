@@ -29,7 +29,8 @@ from agent_core.contracts.facade import Events, Extensions, Nodes, SequenceResul
 from agent_core.contracts.matrix import Feature
 from agent_core.contracts.person import Person, Question
 from agent_core.contracts.policy import NodeState, Policy
-from agent_core.contracts.registry import REGISTERED_BACKENDS
+from agent_core.contracts.journal import RunJournal
+from agent_core.contracts.registry import REGISTERED, REGISTERED_BACKENDS
 from agent_core.contracts.resources import ResourceSource
 from agent_core.contracts.topology import Check, FragmentDef, NodeContract
 from agent_core.contracts.unit import DeclaredTools, Intent, Unit, UnitResult
@@ -42,6 +43,7 @@ from agent_core.core.events import EventHub
 from agent_core.core.functions import FunctionTool, describe, import_declared
 from agent_core.core.instance import Instance, InstanceError, load_instance
 from agent_core.core.macro import Macro
+from agent_core.core.threads import in_thread
 from agent_core.core.policy import NodePolicy, QuietPolicy
 from agent_core.core.record import build, failure, masked, new_run_id, notes, now
 from agent_core.core.registry import BACKENDS, BackendNotInstalled, UnknownBackend, UnknownProvider
@@ -149,11 +151,12 @@ class _Run:
         await self.declared.servers.close()
 
     async def port(self, name: str, args: dict, state: dict) -> object:
-        """A declared tool, called with `state` as a function is given it. A tool that is not declared is a `ToolError`."""
+        """A declared tool, called with `state` as a function is given it. A tool that is not declared is a `ToolError`.
+        A function runs in a thread (RT-4)."""
         if name in self.declared.functions:
             tool = self.functions[name]
             given = {"settings": self.settings, "state": state}
-            return tool.fn(**args, **{n: given[n] for n in tool.filled})
+            return await in_thread(tool.fn, **args, **{n: given[n] for n in tool.filled})
         if name in self.declared.specs:
             return await self.declared.servers.call(name, args, state)
         raise ToolError(f"no tool `{name}`")
@@ -485,6 +488,7 @@ class Harness:
         self._person = person if person is not None else "nobody"
         self._backends: dict[str, Backend] = {}
         self._closed = False
+        self._journal: RunJournal | None = None
         self.nodes, self.sequences, self.tools = _Nodes(self), _Sequences(self), _Tools(self)
         self._sessions = _Sessions(self)
         self.events, self.extensions = _Events(self), _Extensions(self)
@@ -601,24 +605,21 @@ class Harness:
         self.keep_recipe(run_id)   # SET-12
         run = await self.begin(run_dir, session=session)
         try:
-            journal = self.lookup("journal", "dbos")(self.runs / "journal.sqlite", self.instance.name, run_id)
+            journal = self.journal()
             macro = Macro(
                 self.instance.topology, backends=lambda name: _Recorded(self.backend(name), run),
                 default_backend=backend or self.backend_name, make_unit=run.unit, journal=journal, call_tool=run.call,
                 check=run.check,
             )
             result = error = None
-            try:   # the journal is closed whatever the run raises, cancellation and exits included
-                try:
-                    result = await (_stopping(go(macro), macro.stopped) if session is not None else go(macro))
-                except Exception as e:  # the run raised, or the journal refused it (an unknown id)
-                    error = f"{type(e).__name__}: {e}"
-                try:
-                    sequence = (result or {}).get("sequence") or macro.sequence or await journal.sequence(run_id)
-                except Exception:   # a journal that cannot say leaves the record without the name
-                    sequence = None
-            finally:
-                await journal.close()
+            try:
+                result = await (_stopping(go(macro), macro.stopped) if session is not None else go(macro))
+            except Exception as e:  # the run raised, or the journal refused it (an unknown id; another journal, plan R1)
+                error = f"{type(e).__name__}: {e}"
+            try:
+                sequence = (result or {}).get("sequence") or macro.sequence or await journal.sequence(run_id)
+            except Exception:   # a journal that cannot say leaves the record without the name
+                sequence = None
         finally:
             await run.end()
         record = build(
@@ -645,15 +646,23 @@ class Harness:
         """The person given at `open`: a `Person`, or one made from the registry by its name."""
         return self._person if not isinstance(self._person, str) else self.lookup("person", self._person)()
 
+    def journal(self) -> RunJournal:
+        """The harness's journal, made when its first sequence runs (runtime design §3.1)."""
+        if self._journal is None:
+            self._journal = self.lookup("journal", "dbos")(self.runs / "journal.sqlite", self.instance.name)
+        return self._journal
+
     def recorded(self, name: str | None, run: _Run) -> _Recorded:
         """The backend `name` (None: the default) as `run` uses it: its failures go into the run's record."""
         return _Recorded(self.backend(name), run)
 
     async def close(self) -> None:
-        """Close the backends this harness made."""
+        """Close the backends and the journal this harness made. The process's DBOS stays (RT-1): `shutdown` ends it."""
         if self._closed:
             return
         self._closed = True
+        if self._journal is not None:
+            await self._journal.close()
         for backend in self._backends.values():
             await backend.close()
 
@@ -662,6 +671,15 @@ class Harness:
 
     async def __aexit__(self, *exc: object) -> None:
         await self.close()
+
+
+def shutdown() -> None:
+    """End what this process keeps for its runs: each journal kept for the process (DBOS) is ended. The CLI calls it when
+    it ends; a test, after it ends (runtime design §3.1, RT-1)."""
+    for journal in REGISTERED.get("journal", {}).values():
+        end = getattr(journal, "shutdown", None)
+        if end is not None:
+            end()
 
 
 def open(
