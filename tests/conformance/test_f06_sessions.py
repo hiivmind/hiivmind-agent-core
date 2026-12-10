@@ -204,3 +204,54 @@ async def test_a_session_runs_two_sequences_and_hears_between_them(harness, tmp_
     resumed = await harness(scripts, person=ExecutorPerson(["and again", None])).sessions.resume(SESSION)
     assert [e["end"] for e in transcript(tmp_path) if "sequence" in e] == ["done", "done"]
     assert resumed.state == "waiting"
+
+
+# --- shown outputs (SHOW-2) ------------------------------------------------------------------------------------------
+
+
+def showing(copied, node, *outputs):
+    """The copied instance, its `node` declaring `shows: [outputs]`."""
+    path = copied / "nodes" / f"{node}.md"
+    path.write_text(path.read_text().replace("\n---\n", f"\nshows: [{', '.join(outputs)}]\n---\n", 1))
+    return copied
+
+
+@pytest.mark.feature("F6")
+async def test_a_recorded_shown_output_is_told_before_the_nodes_entry(harness, copied, tmp_path):   # SHOW-2, E2
+    saved(tmp_path, {}, "look up alpha")
+    scripts = {**routed_to("lookup", {"name": "alpha"}), "lookup": LOOKUP}   # it records `revision`, then exits with none
+    await harness(scripts, instance=showing(copied, "lookup", "revision"), person=ScriptedPerson([None])).sessions.resume(SESSION)
+    entries = transcript(tmp_path)
+    told = entries.index({"agent": "r1"})
+    assert entries[told + 1] == {"node": "lookup", "inputs": {"name": "alpha"}, "outcome": "done"}
+
+
+@pytest.mark.feature("F6")
+async def test_an_exits_shown_output_is_told(harness, copied, tmp_path):   # SHOW-2
+    saved(tmp_path, {}, "record it")
+    scripts = {**routed_to("record", {}), "record": RECORD}
+    await harness(scripts, instance=showing(copied, "record", "note"), person=ScriptedPerson([None])).sessions.resume(SESSION)
+    assert {"agent": "n"} in transcript(tmp_path)
+
+
+@pytest.mark.feature("F6")
+async def test_a_shown_output_not_produced_is_not_told(harness, copied, tmp_path):   # SHOW-2, Review Focus 3
+    saved(tmp_path, {}, "record it")
+    scripts = {**routed_to("record", {}), "record": [[["exit", {"outcome": "failed", "outputs": {"reason": "no note"}}]]]}
+    person = ScriptedPerson([None])
+    await harness(scripts, instance=showing(copied, "record", "note"), person=person).sessions.resume(SESSION)
+    assert person.told == ["`record` ended `failed`: no note"]
+
+
+@pytest.mark.feature("F6")
+async def test_a_resumed_unit_tells_its_shown_output_once(harness, copied, backend_name, tmp_path):   # SHOW-2, Review Focus 4
+    from agent_core.core.session import new_state
+    from agent_core.stores.file import FileStore
+
+    state = new_state()   # it told its output, and the process died before its entry was added
+    thread = f"{SESSION}/1"
+    state["transcript"] = [{"user": "record it"}, {"agent": "n"}]
+    state["units"], state["node"], state["started"] = {thread: {"node": "record", "inputs": {}, "backend": backend_name}}, thread, 1
+    FileStore(tmp_path / "runs").save(SESSION, state)
+    await harness({"record": RECORD}, instance=showing(copied, "record", "note"), person=ScriptedPerson([None])).sessions.resume(SESSION)
+    assert transcript(tmp_path)[1:3] == [{"agent": "n"}, {"node": "record", "inputs": {}, "outcome": "done"}]

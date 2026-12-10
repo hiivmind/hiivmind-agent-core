@@ -480,7 +480,7 @@ class Harness:
         self._secret = secret_params(given, classes)
         self.params = masked(given, self._secret)   # as the record keeps them (SET-11)
         self.instance_settings()   # now: a bad one stops `open`
-        self.attended = person is not None and person != "nobody"
+        self.attended = person not in (None, "nobody", "printer")   # neither answers a question
         self.hub = EventHub()
         self.person_lock = asyncio.Lock()
         self.started = 0

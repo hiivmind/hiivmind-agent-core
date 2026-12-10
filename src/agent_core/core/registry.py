@@ -20,6 +20,7 @@ PROVIDERS: dict[str, dict[str, str]] = {
     "person": {
         "terminal": "agent_core.person.terminal",
         "nobody": "agent_core.person.nobody",
+        "printer": "agent_core.person.printer",
     },
     "journal": {
         "none": "agent_core.journals.none",

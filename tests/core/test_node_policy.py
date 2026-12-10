@@ -546,3 +546,34 @@ async def test_finish_emits_node_ended(made):
     await ended.finish(ended.initial(), "")
     assert policy.events.seen == [NodeEnded("shape#2", "shape", "done", None)]
     assert ended.events.seen == [NodeEnded("silent#1", "silent", "failed", "no_exit")]
+
+
+class Told:
+    """A person who remembers what they are told."""
+
+    def __init__(self):
+        self.told = []
+
+    async def tell(self, text):
+        self.told.append(text)
+
+
+async def test_shown_outputs_are_one_message_in_declared_order_the_exit_winning(made):   # SHOW-2
+    import dataclasses
+
+    person = Told()
+    policy = made("silent", person=person)
+    policy.definition = dataclasses.replace(policy.definition, shows=("first", "second", "absent"))
+    state = {**policy.initial(), "outputs": {"first": "recorded", "second": "kept"}, "ending": {"outcome": "done", "outputs": {"first": "given"}}}
+    await policy.finish(state, "")
+    assert person.told == ["given\n\nkept"]
+
+
+async def test_a_run_that_ends_without_an_exit_tells_no_shown_output(made):   # SHOW-2: only a run that ends with an exit
+    import dataclasses
+
+    person = Told()
+    policy = made("silent", person=person)
+    policy.definition = dataclasses.replace(policy.definition, shows=("first",))
+    await policy.finish({**policy.initial(), "outputs": {"first": "recorded"}}, "I will not exit.")
+    assert person.told == []

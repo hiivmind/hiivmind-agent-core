@@ -58,6 +58,10 @@ def test_a_name_that_is_not_a_sequence_exits_2_listing_the_sequences(job):      
     one_line(ran, "error: no sequence `no_such_sequence`; the sequences are: ask_one, plain_run")
 
 
+def test_a_job_given_an_undeclared_input_says_so_and_exits_2(job):                              # SEQ-14, E5
+    one_line(job("ask_one", args=["--input", "form=polars"]), "error: sequence `ask_one` takes no input `form`; it takes: who")
+
+
 FROZEN = (   # the run id is made in core/record.py (RP-7): its clock is the one frozen
     "import sys; from datetime import datetime, timezone; import agent_core.core.record as record; import agent_core.cli as cli\n"
     "class Frozen:\n    @staticmethod\n    def now(tz=None):\n        return datetime(2026, 11, 14, 1, 2, 3, tzinfo=timezone.utc)\n"
@@ -147,13 +151,13 @@ def test_two_jobs_started_in_the_same_second_do_not_share_a_run_directory(tmp_pa
 # --- a person at a terminal -------------------------------------------------------------------------------------------
 
 
-def at_a_terminal(job, *, typed, args=()):
+def at_a_terminal(job, *, typed, args=(), files=None):
     """Run `ask_one` with a pseudo-terminal as standard input, typing `typed` into it; its output and its record."""
     import pty
 
     command, environment, run_dir = job.jobs.command(
         "ask_one", args=["--input", "who=polars", *args], settings=(ALPHA,), with_lines=ASK_ONE,
-        scripts={"plain": PLAIN, "asker": ASK},
+        scripts={"plain": PLAIN, "asker": ASK}, files=files,
     )
     master, slave = pty.openpty()
     child = subprocess.Popen(
@@ -179,6 +183,23 @@ def test_no_ask_returns_needs_input_even_at_a_terminal(job):
     assert "[asker#1" not in out                                                               # nothing was put to the terminal
     assert record["attended"] is False and [f["reason"] for f in record["failures"]] == ["needs_input"]
     assert record["failures"][0]["question"] == "Which colour?"
+
+
+def shown(node: str, output: str) -> dict:
+    """The fixture's node file, declaring `shows: [output]`, as `files` takes it."""
+    text = (FIXTURES / "instance" / "nodes" / f"{node}.md").read_text()
+    return {f"nodes/{node}.md": text.replace("\n---\n", f"\nshows: [{output}]\n---\n", 1)}
+
+
+def test_an_unattended_job_prints_its_shown_outputs(job):                                       # SHOW-2, E3
+    ran = job(files=shown("plain", "done_work"))
+    assert ran.code == 0 and ran.out.splitlines()[1:] == ["plain-work"]
+    assert ran.record["attended"] is False
+
+
+def test_an_attended_job_prints_a_shown_output_once(job):                                       # SHOW-2
+    out, record = at_a_terminal(job, typed="blue", files=shown("asker", "colour"))
+    assert out.count("red") == 1 and out.endswith("red\n") and record["attended"] is True   # after the prompt `> `
 
 
 # --- the instance's own files, and a start-up mistake -----------------------------------------------------------------
