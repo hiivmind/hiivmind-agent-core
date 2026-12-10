@@ -34,3 +34,21 @@ async def test_a_cancelled_call_returns_only_after_its_function_ends():   # SS-1
     with pytest.raises(asyncio.CancelledError):
         await task
     assert ended.is_set()
+
+
+async def test_a_call_cancelled_twice_still_returns_only_after_its_function_ends():   # final review 2; _all_or_none cancels again
+    release, ended = threading.Event(), threading.Event()
+
+    def held():
+        release.wait(5)
+        ended.set()
+
+    task = asyncio.ensure_future(in_thread(held))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    await asyncio.sleep(0.05)
+    task.cancel()
+    threading.Timer(0.3, release.set).start()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert ended.is_set()

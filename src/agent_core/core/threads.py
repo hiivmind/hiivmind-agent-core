@@ -18,5 +18,9 @@ async def in_thread(fn: Callable[..., T], /, *args: object, **kwargs: object) ->
     try:
         return await asyncio.shield(future)
     except asyncio.CancelledError:
-        await asyncio.wait({future})
+        while not future.done():   # a caller cancelled again (a fan-out's cleanup does) still waits for the thread
+            try:
+                await asyncio.wait({future})
+            except asyncio.CancelledError:
+                continue
         raise

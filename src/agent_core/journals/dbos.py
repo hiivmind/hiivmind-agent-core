@@ -61,28 +61,31 @@ def _version() -> str:
 
 
 async def _launched(file: Path, app: str) -> str:
-    """This process's DBOS, launched on `file` for `app` if it is not yet; its queue's name. A process has one DBOS, so
-    a journal file or an app other than the ones it was launched for cannot start a run (plan R1)."""
+    """This process's DBOS, launched on `file` for `app` if it is not yet, and its queue registered if it is not yet; the
+    queue's name. A process has one DBOS, so a journal file or an app other than the ones it was launched for cannot start
+    a run (plan R1). A registration that failed is made again by the next run: DBOS runs only registered queues."""
     if _PROCESS:
         if (_PROCESS["file"], _PROCESS["app"]) != (file, app):
             raise RunCannotStart(
                 f"this process's journal is {_PROCESS['file']} for `{_PROCESS['app']}`; this harness's is {file} for `{app}`"
             )
-        return _PROCESS["queue"]
-    own = secrets.token_hex(6)
-    queue = f"agent-core-{own}"
-    DBOS(config={
-        "name": app,
-        "system_database_url": f"sqlite:///{file}",
-        "executor_id": f"{app}~{own}",
-        "application_version": _version(),
-        "log_level": "WARNING",
-    })
-    DBOS.listen_queues([queue])   # before the launch, as DBOS takes it; the queue is registered after
-    DBOS.launch()
-    _PROCESS.update(file=file, app=app, queue=queue)
-    await DBOS.register_queue_async(queue)
-    return queue
+    else:
+        own = secrets.token_hex(6)
+        queue = f"agent-core-{own}"
+        DBOS(config={
+            "name": app,
+            "system_database_url": f"sqlite:///{file}",
+            "executor_id": f"{app}~{own}",
+            "application_version": _version(),
+            "log_level": "WARNING",
+        })
+        DBOS.listen_queues([queue])   # before the launch, as DBOS takes it; the queue is registered after
+        DBOS.launch()
+        _PROCESS.update(file=file, app=app, queue=queue, registered=False)
+    if not _PROCESS["registered"]:
+        await DBOS.register_queue_async(_PROCESS["queue"])
+        _PROCESS["registered"] = True
+    return _PROCESS["queue"]
 
 
 @register("journal", "dbos")
@@ -93,11 +96,17 @@ class DbosJournal:
     def __init__(self, journal_file: Path | str, app_name: str):
         self._file, self._app = Path(journal_file).resolve(), app_name
 
-    async def _run(self, run_id: str, walk: Walk, go: Callable[[str], Awaitable[WalkResult]]) -> WalkResult:
+    async def _run(
+        self, run_id: str, walk: Walk, go: Callable[[str], Awaitable[WalkResult]], queued: bool = False
+    ) -> WalkResult:
         queue = await _launched(self._file, self._app)
         _WALKS[run_id] = walk
         try:
             return await go(queue)
+        except BaseException:
+            if queued:   # a run left on the queue would run without its walk and fail for good: cancelled, it can be resumed
+                await DBOS.cancel_workflow_async(run_id)
+            raise
         finally:
             _WALKS.pop(run_id, None)
 
@@ -113,7 +122,7 @@ class DbosJournal:
             handle = await DBOS.resume_workflow_async(run_id, queue_name=queue)
             return await handle.get_result()
 
-        return await self._run(run_id, walk, go)
+        return await self._run(run_id, walk, go, queued=True)
 
     async def rerun(self, run_id: str, from_run: str, step: int, walk: Walk) -> WalkResult:
         async def go(queue: str) -> WalkResult:
@@ -121,7 +130,7 @@ class DbosJournal:
                 handle = await DBOS.fork_workflow_async(from_run, step, application_version=_version(), queue_name=queue)
             return await handle.get_result()
 
-        return await self._run(run_id, walk, go)
+        return await self._run(run_id, walk, go, queued=True)
 
     async def sequence(self, run_id: str) -> str | None:
         if not _PROCESS:
