@@ -15,11 +15,6 @@ def _terminal_lock() -> asyncio.Lock:
     return _LOCKS[loop]
 
 
-def label(node: str, number: int, inputs) -> str:
-    """How a question's unit is shown at the terminal: the node, its run number and its inputs' values (JOB-6)."""
-    return " ".join([f"{node}#{number}", *map(str, inputs.values())])
-
-
 @register("person", "terminal")
 class Terminal:
     """The person at this process's terminal."""
@@ -29,7 +24,7 @@ class Terminal:
 
     async def ask(self, question: Question) -> str | None:
         """One question at a time across the process: nodes running at once take turns while the others keep working."""
-        return await self._read(f"[{label(question.node, question.number, question.inputs)}] {question.text}\n> ")
+        return await self._read(f"[{question.label}] {question.text}\n> ")
 
     async def hear(self) -> str | None:
         """A turn of the person's that answers no question, read under the same lock as a question."""

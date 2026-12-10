@@ -17,7 +17,6 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import agent_core
-from agent_core.person.terminal import label
 
 
 def _param(text: str) -> tuple[str, str]:
@@ -108,7 +107,7 @@ class _Shown:
         for entry in entries:
             if "question" in entry:
                 about = entry["question"]
-                self._print(f"[{label(about['node'], about['number'], about['inputs'])}] {entry['agent']}")
+                self._print(f"[{agent_core.Question(entry['agent'], **about).label}] {entry['agent']}")
             elif "agent" in entry:
                 self._print(entry["agent"])
         if status == "listening":
