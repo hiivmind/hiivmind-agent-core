@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from agent_core.contracts.context import transcript_handover
@@ -71,6 +72,7 @@ class SessionPort:
         self.recorded: dict[str, dict] = {}   # by thread: the outputs a node run that ended set while it ran (NODE-9)
         self.labels: list[str] = []   # every run of the session in this process, its sequences' included (SCOPE-7)
         self.failures: list[dict] = []
+        self.run_dirs: set[Path] = set()   # the run directories its runs used, its sequences' included (design §3.5)
         self.lock = asyncio.Lock()   # the session's person lock: one question at a time, its own runs only (RT-4)
         self.person = RecordingPerson(person, self)
 
@@ -214,6 +216,7 @@ class Session:
             state.setdefault(key, value)
         self.port = SessionPort(state, store, session_id, person)
         self.dir = harness.runs / session_id
+        self.port.run_dirs.add(self.dir)
         self._routed = 0
 
     async def run(self, name: str | None) -> SessionResult:
@@ -241,6 +244,8 @@ class Session:
                 self.state["busy"] = False
             self.port.save()
             await run.end()
+        if rests:   # a resting session holds no open files (runtime design §3.5)
+            await h.release(self.port.run_dirs)
         state = "ended" if self.state["status"] == "ended" else "waiting"
         record = session_record(
             params=h.params, settings_files=h.settings_files, backend=h.backend_name, attended=h.attended, start=start,

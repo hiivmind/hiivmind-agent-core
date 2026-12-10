@@ -57,6 +57,9 @@ class Toy:
     async def run_fragment(self, unit):
         raise NotImplementedError
 
+    async def release(self, run_dirs):
+        pass
+
     async def close(self):
         self.closed = True
 

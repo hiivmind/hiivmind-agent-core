@@ -86,3 +86,40 @@ async def test_a_sequence_in_flight_resumes_on_the_backend_it_started_with(opene
     assert left.state == "waiting"
     resumed = await opened(scripts, ScriptedPerson(["this", None]), backend="scripted").sessions.resume(left.session_id)
     assert resumed.facts["total"] == 7   # the scripted backend has no scripts: every unit of the sequence ran on LangGraph
+
+
+def checkpoint_files(runs):
+    """The checkpoint databases under `runs` this process holds open."""
+    import os
+
+    held = set()
+    for fd in os.listdir("/proc/self/fd"):
+        try:
+            target = os.readlink(f"/proc/self/fd/{fd}")
+        except OSError:
+            continue
+        if target.startswith(str(runs)) and "checkpoints.sqlite" in target:
+            held.add(Path(target).parent.name)
+    return held
+
+
+async def test_a_resting_session_holds_no_checkpointer(opened, tmp_path):   # runtime design §3.5
+    scripts = {"@routing": [[["enter", {"node": "lookup_then_count", "inputs": {"name": "alpha"}}]]], "lookup": ASKING}
+    harness = opened(scripts, ScriptedPerson(["go"]))
+    left = await harness.sessions.start()
+    assert left.state == "waiting"
+    assert list((tmp_path / "runs").glob("*/checkpoints.sqlite")) != []   # its routing run and its sequence checkpointed
+    assert checkpoint_files(tmp_path / "runs") == set()
+
+
+async def test_a_session_resumed_after_resting_continues_from_its_checkpoint(opened):   # runtime design §3.5, E8
+    lookup = [[["lookup_revision", {}]], [["ask", {"question": "Which one?"}]], [["exit", {"outcome": "done", "outputs": {}}]]]
+    scripts = {"@routing": [[["enter", {"node": "lookup", "inputs": {"name": "alpha"}}]]], "lookup": lookup}
+    person = ScriptedPerson(["look up alpha"])
+    harness = opened(scripts, person)
+    left = await harness.sessions.start()
+    assert left.state == "waiting"
+    person.replies.extend(["this one", None])
+    resumed = await harness.sessions.resume(left.session_id)   # in the same harness, after its checkpointers were closed
+    assert [q.text for q in person.asked] == ["Which one?", "Which one?"]
+    assert len(calls(harness, "lookup_revision")) == 1 and resumed.facts == {"revision": "r1"}

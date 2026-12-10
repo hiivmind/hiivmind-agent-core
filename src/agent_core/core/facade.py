@@ -686,6 +686,8 @@ class Harness:
         start = now()
         run_dir = (run_dir or self.runs / run_id).resolve()
         self.keep_recipe(run_id)   # SET-12
+        if session is not None:
+            session.run_dirs.add(run_dir)
         run = await self.begin(run_dir, session=session)
         try:
             journal = self.journal()
@@ -738,6 +740,11 @@ class Harness:
     def recorded(self, name: str | None, run: _Run) -> _Recorded:
         """The backend `name` (None: the default) as `run` uses it: its failures go into the run's record."""
         return _Recorded(self.backend(name), run)
+
+    async def release(self, run_dirs: set[Path]) -> None:
+        """Close what every backend this harness made holds open for these run directories (runtime design §3.5)."""
+        for backend in self._backends.values():
+            await backend.release(run_dirs)
 
     async def close(self) -> None:
         """Stop the session tasks (each session stays busy, for recovery), then close the backends and the journal this
