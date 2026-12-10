@@ -29,6 +29,7 @@ ASK_ALL = """
 sequences:
   ask_all:
     description: Ask a colour for each source.
+    parameters: {names: the sources}
     start: {fan_out: asker, over: names, as: who, into: colours, max_concurrency: 2}
     transitions:
       asker: {done: end, failed: end}

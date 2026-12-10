@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from agent_core.contracts.values import ToolSpec
-from agent_core.core.brief import make_brief
+from agent_core.core.brief import make_brief, make_routing_brief
 from agent_core.core.policy import VERBS, verb_spec
 from support import FolderSource, load
 
@@ -87,3 +87,30 @@ def test_the_brief_is_filled_once(instance, broken):                            
 def test_a_declared_tool_no_tool_set_offers_raises(instance):
     with pytest.raises(ValueError, match=r"`consult` declares the tool `tools__lookup`, which no tool source offers"):
         brief(instance, "consult", tools={})
+
+
+def _routing_brief(broken_sequences, *replacements):
+    text = (broken_sequences.root / "topology.yaml").read_text()
+    for old, new in replacements:
+        assert old in text
+        text = text.replace(old, new, 1)
+    broken_sequences("topology.yaml", text)
+    instructions, _, _ = make_routing_brief(load(broken_sequences.root), None)
+    return instructions.split("# The sequences you may start", 1)
+
+
+def test_the_routing_brief_lists_parameters_and_leaves_out_link_only_sequences(broken_sequences):   # SEQ-14, SEQ-15
+    nodes, sequences = _routing_brief(
+        broken_sequences,
+        ("    start: update-sources\n", "    start: update-sources\n    link-only: true\n"),
+    )
+    assert "- `graph`: Work on the concept graph. Parameters: `action` (what to do with the graph; show by default)" in sequences
+    assert "- `status`: Say whether the corpus needs a refresh. Parameters: none" in sequences
+    assert "`refresh`" not in sequences
+
+
+def test_a_node_named_like_a_link_only_sequence_is_listed(broken_sequences):   # SEQ-12, SEQ-15
+    nodes, sequences = _routing_brief(
+        broken_sequences, ("    description: Migrate a v1 index.\n", "    description: Migrate a v1 index.\n    link-only: true\n")
+    )
+    assert "- `migrate`:" in nodes and "`migrate`" not in sequences

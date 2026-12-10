@@ -259,9 +259,9 @@ def _graph_sequence(broken, extra: str) -> None:
 
 
 def test_a_sequence_declares_parameters_and_link_only(broken_sequences):        # SEQ-13, SEQ-15
-    _graph_sequence(broken_sequences, "    parameters: {name: the name}\n    link-only: true\n")
+    _graph_sequence(broken_sequences, "    link-only: true\n")
     graph = load(broken_sequences.root).topology.sequences["graph"]
-    assert graph.parameters == {"name": "the name"} and graph.link_only is True
+    assert graph.parameters == {"action": "what to do with the graph; show by default"} and graph.link_only is True
 
 
 def test_a_sequence_declares_no_parameters_and_is_not_link_only_by_default(sequences):
@@ -269,10 +269,9 @@ def test_a_sequence_declares_no_parameters_and_is_not_link_only_by_default(seque
     assert refresh.parameters == {} and refresh.link_only is False
 
 
-def test_a_parameter_may_share_a_default_name(broken_sequences):                # SEQ-13: a parameter overrides a default
-    _graph_sequence(broken_sequences, "    parameters: {action: what to do}\n")
-    graph = load(broken_sequences.root).topology.sequences["graph"]
-    assert graph.inputs == {"action": "show"} and graph.parameters == {"action": "what to do"}
+def test_a_parameter_may_share_a_default_name(sequences):                       # SEQ-13: a parameter overrides a default
+    graph = sequences.topology.sequences["graph"]
+    assert graph.inputs == {"action": "show"} and list(graph.parameters) == ["action"]
 
 
 def test_shows_names_a_string_output(broken_sequences):                         # SHOW-1, E6

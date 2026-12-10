@@ -61,10 +61,12 @@ sequences:
     description: Work on the concept graph.
     start: graph
     inputs: {action: show}
+    parameters: {action: what to do with the graph; show by default}
     transitions:
       graph: {done: end, failed: end}
   chain:
     description: A short chain without a fan-out.
+    parameters: {scan_results: the batches scanned}
     start: migrate
     transitions:
       migrate: {done: {node: index, inputs: {scans: scan_results}}, failed: end}

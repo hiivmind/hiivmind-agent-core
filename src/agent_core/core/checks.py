@@ -1,4 +1,5 @@
-"""Checks made before a node or a sequence starts: a node's inputs, and declared checks (NODE-8a, NODE-11 to NODE-13a)."""
+"""Checks made before a node or a sequence starts: a node's or a sequence's inputs, and declared checks (NODE-8a, SEQ-14,
+NODE-11 to NODE-13a)."""
 
 import copy
 import dataclasses
@@ -6,7 +7,7 @@ import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 
 from agent_core.contracts.errors import ToolError, ToolServerError
-from agent_core.contracts.topology import Check, NodeContract
+from agent_core.contracts.topology import Check, NodeContract, SequenceDef
 
 
 class CheckError(ValueError):
@@ -53,6 +54,15 @@ def unknown_inputs(node: NodeContract, inputs: Mapping) -> str | None:
         if name not in node.inputs:
             declared = f"its inputs are: {', '.join(node.inputs)}" if node.inputs else "it takes no inputs"
             return f"`{node.name}` has no input `{name}`; {declared}"
+    return None
+
+
+def undeclared_inputs(sequence: SequenceDef, inputs: Mapping) -> str | None:
+    """The refusal for the first input that is not one of the sequence's parameters, or None (SEQ-14)."""
+    for name in inputs:
+        if name not in sequence.parameters:
+            takes = f"it takes: {', '.join(sequence.parameters)}" if sequence.parameters else "it takes no inputs"
+            return f"sequence `{sequence.name}` takes no input `{name}`; {takes}"
     return None
 
 

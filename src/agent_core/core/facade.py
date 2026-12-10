@@ -37,7 +37,7 @@ from agent_core.contracts.unit import DeclaredTools, Intent, Unit, UnitResult
 from agent_core.contracts.values import FAILED, HarnessReason, Message, Outcome
 from agent_core.contracts.walk import WalkResult
 from agent_core.core.brief import make_brief, offer
-from agent_core.core.checks import unknown_inputs, unmet_check
+from agent_core.core.checks import undeclared_inputs, unknown_inputs, unmet_check
 from agent_core.core.declared import resolve
 from agent_core.core.events import EventHub
 from agent_core.core.functions import FunctionTool, describe, import_declared
@@ -348,6 +348,8 @@ class _Sequences:
 
     async def run(self, name: str, inputs: Mapping | None = None, *, run_id: str | None = None) -> SequenceResult:
         self._known(name)
+        if (refusal := undeclared_inputs(self._h.instance.topology.sequences[name], inputs or {})) is not None:   # SEQ-14
+            raise RunCannotStart(refusal)
         run_id, facts = run_id or new_run_id(name), dict(inputs or {})
         return await self._h.sequence(run_id, lambda macro: macro.start(run_id, name, facts))
 

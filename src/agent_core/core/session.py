@@ -23,7 +23,7 @@ from agent_core.contracts.values import FAILED, HarnessReason, ToolSpec
 from agent_core.core.brief import make_routing_brief
 from agent_core.core.instance import Instance
 from agent_core.core.record import new_run_id, now, session_record
-from agent_core.core.routing import ENTERED, ROUTING, RoutingPolicy
+from agent_core.core.routing import ENTERED, ROUTING, RoutingPolicy, entered_sequence
 
 if TYPE_CHECKING:
     from agent_core.core.facade import Harness, _Run
@@ -43,6 +43,8 @@ def check_topology(instance: Instance) -> None:
     for item in topology.menu:
         if item.name not in topology.nodes and item.name not in topology.sequences:
             raise RunCannotStart(f"{file}: the menu item `{item.label}` names `{item.name}`, which is no node or sequence")
+        if item.name not in topology.nodes and topology.sequences[item.name].link_only:   # SEQ-15, E8
+            raise RunCannotStart(f"{file}: the menu item `{item.label}` names `{item.name}`, which is link-only")
     if instance.improvisation == "on":   # diversions are deferred (E10)
         raise RunCannotStart(f"{file}: improvisation is on, and diversions are not built yet (backlog 48)")
 
@@ -277,9 +279,9 @@ class Session:
 
     async def _enter(self, run: _Run, name: str, inputs: dict, checked: dict | None) -> None:
         """Start what a menu item, the command line or the routing run named: a name that is both is the sequence
-        (SEQ-12). `checked` holds what the routing run's checks wrote; None, when the checks are still to be made, when
-        the node starts."""
-        if name in self._h.instance.topology.sequences:
+        (SEQ-12), unless the sequence is link-only (SEQ-15). `checked` holds what the routing run's checks wrote; None,
+        when the checks are still to be made, when the node starts."""
+        if entered_sequence(self._h.instance.topology, name) is not None:
             await self._sequence(name, inputs)
         else:
             await self._node(run, name, inputs, checked)
