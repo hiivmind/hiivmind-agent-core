@@ -98,15 +98,26 @@ class SessionPort:
             self.save()
 
     def add(self, entry: dict) -> None:
-        """Add a transcript entry and save. While a unit replays, a text equal to the last thing told is not added again
-        (design §3.6); the first entry that is added ends the replay."""
-        if self.replaying and "agent" in entry:
-            told = next((e["agent"] for e in reversed(self.transcript) if "agent" in e), None)
-            if told == entry["agent"]:
-                return
+        """Add a transcript entry and save. While a unit replays, a text equal to one of the last things told together (the
+        agent entries that end with the last one) is not added again: a unit ending again tells its shown outputs and its
+        reason again, in the order it told them (design §3.6, SHOW-2). The first entry that is added ends the replay."""
+        if self.replaying and "agent" in entry and entry["agent"] in self._last_told():
+            return
         self.replaying = False
         self.transcript.append(entry)
         self.save()
+
+    def _last_told(self) -> list[str]:
+        told, entries = [], reversed(self.transcript)
+        for e in entries:   # past what came after the last thing told
+            if "agent" in e:
+                told.append(e["agent"])
+                break
+        for e in entries:   # and the things told just before it
+            if "agent" not in e:
+                break
+            told.append(e["agent"])
+        return told
 
     async def node_ended(self, thread: str, node: str, inputs: dict, result: UnitResult, recorded: dict, outputs: tuple[str, ...]) -> None:
         """The one completion path of every node run of the session, top-level, in a sequence or in a fragment (plan review

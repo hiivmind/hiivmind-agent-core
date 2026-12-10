@@ -255,3 +255,21 @@ async def test_a_resumed_unit_tells_its_shown_output_once(harness, copied, backe
     FileStore(tmp_path / "runs").save(SESSION, state)
     await harness({"record": RECORD}, instance=showing(copied, "record", "note"), person=ScriptedPerson([None])).sessions.resume(SESSION)
     assert transcript(tmp_path)[1:3] == [{"agent": "n"}, {"node": "record", "inputs": {}, "outcome": "done"}]
+
+
+@pytest.mark.feature("F6")
+async def test_a_resumed_unit_tells_its_shown_output_and_its_reason_once(harness, copied, backend_name, tmp_path):   # SHOW-2, final review 2
+    from agent_core.core.session import new_state
+    from agent_core.stores.file import FileStore
+
+    state = new_state()   # it told its output and why it failed, and the process died before its entry was added
+    thread = f"{SESSION}/1"
+    state["transcript"] = [{"user": "record it"}, {"agent": "n"}, {"agent": "`record` ended `failed`: no source"}]
+    state["units"], state["node"], state["started"] = {thread: {"node": "record", "inputs": {}, "backend": backend_name}}, thread, 1
+    FileStore(tmp_path / "runs").save(SESSION, state)
+    failed = [[["exit", {"outcome": "failed", "outputs": {"note": "n", "reason": "no source"}}]]]
+    await harness({"record": failed}, instance=showing(copied, "record", "note"), person=ScriptedPerson([None])).sessions.resume(SESSION)
+    assert transcript(tmp_path)[1:] == [
+        {"agent": "n"}, {"agent": "`record` ended `failed`: no source"},
+        {"node": "record", "inputs": {}, "outcome": "failed", "reason": "no source"},
+    ]
