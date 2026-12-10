@@ -4,7 +4,7 @@ never on the backend (KIT-1)."""
 import asyncio
 import contextvars
 import dataclasses
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import AsyncExitStack
 from pathlib import Path
 
@@ -38,7 +38,7 @@ class LangGraphBackend:
         if check is not None:
             check(settings)   # the provider's own startup check of its settings (credentials design §4.2)
         self._savers: dict[Path, AsyncSqliteSaver] = {}   # one checkpointer for each run directory, opened when first used
-        self._open = AsyncExitStack()
+        self._open: dict[Path, AsyncExitStack] = {}   # what closes each
         self._opening = asyncio.Lock()
 
     def features(self) -> Matrix:
@@ -54,10 +54,21 @@ class LangGraphBackend:
         async with self._opening:
             if run_dir not in self._savers:
                 run_dir.mkdir(parents=True, exist_ok=True)
-                self._savers[run_dir] = await self._open.enter_async_context(
+                stack = AsyncExitStack()
+                self._savers[run_dir] = await stack.enter_async_context(
                     AsyncSqliteSaver.from_conn_string(str(run_dir / "checkpoints.sqlite"))
                 )
+                self._open[run_dir] = stack
             return self._savers[run_dir]
+
+    async def release(self, run_dirs: Iterable[Path]) -> None:
+        """Close the checkpointers of these run directories; a later unit in one opens it again (runtime design §3.5)."""
+        async with self._opening:
+            for run_dir in run_dirs:
+                self._savers.pop(run_dir, None)
+                stack = self._open.pop(run_dir, None)
+                if stack is not None:
+                    await stack.aclose()
 
     @staticmethod
     async def _input(graph, config: dict, payload: dict, intent: Intent, saver: AsyncSqliteSaver | None) -> dict | None:
@@ -150,5 +161,4 @@ class LangGraphBackend:
         return fragment_result(unit.fragment, state)
 
     async def close(self) -> None:
-        self._savers.clear()
-        await self._open.aclose()
+        await self.release(list(self._open))

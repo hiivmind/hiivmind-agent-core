@@ -110,6 +110,9 @@ class ScriptedBackend:
         port = WalkPort(unit.topology, run_step, unit.call_tool, _no_checks, _InMemory())
         return await walk_fragment(port, unit.fragment, unit.inputs)
 
+    async def release(self, run_dirs) -> None:
+        pass   # it holds nothing open for a run directory
+
     async def close(self) -> None:
         pass
 

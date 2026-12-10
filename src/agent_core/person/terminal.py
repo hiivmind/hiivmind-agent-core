@@ -24,8 +24,7 @@ class Terminal:
 
     async def ask(self, question: Question) -> str | None:
         """One question at a time across the process: nodes running at once take turns while the others keep working."""
-        label = " ".join([f"{question.node}#{question.number}", *map(str, question.inputs.values())])
-        return await self._read(f"[{label}] {question.text}\n> ")
+        return await self._read(f"[{question.label}] {question.text}\n> ")
 
     async def hear(self) -> str | None:
         """A turn of the person's that answers no question, read under the same lock as a question."""

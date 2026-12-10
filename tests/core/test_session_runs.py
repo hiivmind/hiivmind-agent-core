@@ -1,5 +1,6 @@
 """A node run in a session (design §3.4): what it is told and offered, what the person hears, and what the session keeps."""
 
+import asyncio
 import json
 import sys
 from pathlib import Path
@@ -88,7 +89,8 @@ async def test_text_and_a_question_in_one_response_are_told_in_order(session):  
     s = session({"ask": [step, EXIT_COLOUR]}, replies=["yes"], backend="langgraph")
     result = await s.node("ask")
     assert result.exit == "done"
-    assert s.port.state["transcript"][:3] == [{"agent": "Here is the plan."}, {"agent": "Go?"}, {"user": "yes"}]
+    go = {"agent": "Go?", "question": {"node": "ask", "number": 1, "inputs": {}}}
+    assert s.port.state["transcript"][:3] == [{"agent": "Here is the plan."}, go, {"user": "yes"}]
 
 
 async def test_the_person_replies_when_the_model_stops(session):   # KIT-10
@@ -205,7 +207,7 @@ async def test_a_server_that_cannot_be_reached_waits_for_the_person(session, mon
     assert returned == [("ok", False)]
 
 
-async def test_the_person_is_asked_to_put_a_server_right_under_the_harness_person_lock(session, monkeypatch):   # JOB-6, final review 6
+async def test_the_person_is_asked_to_put_a_server_right_under_the_session_person_lock(session, monkeypatch):   # JOB-6, RT-4
     from agent_core.backends.scripted import ScriptedBackend
 
     real = ScriptedBackend.servers
@@ -216,9 +218,66 @@ async def test_the_person_is_asked_to_put_a_server_right_under_the_harness_perso
     hear = s.person.hear
 
     async def heard():
-        locked.append(s.h.person_lock.locked())
+        locked.append((s.port.lock.locked(), s.h.person_lock.locked()))
         return await hear()
 
     s.person.hear = heard
     await s.node("count", {"revisions": "r1"})
-    assert locked == [True]
+    assert locked == [(True, False)]
+
+
+async def test_a_question_entry_names_its_node_number_and_inputs(session):   # runtime design §3.4, JOB-6
+    s = session({"ask": [ASK, EXIT_COLOUR]}, replies=["red"])
+    await s.node("ask")
+    assert s.port.state["transcript"][:2] == [
+        {"agent": "Which colour?", "question": {"node": "ask", "number": 1, "inputs": {}}}, {"user": "red"},
+    ]
+    assert s.port.state["read"] == 0   # a person of the caller's own: no inbox was read
+
+
+async def test_busy_is_cleared_when_the_session_rests_and_left_when_it_raises(session, tmp_path):   # runtime design §3.3
+    store = FileStore(tmp_path / "runs")
+    s = session({"ask": [ASK, EXIT_COLOUR]}, replies=[])
+    busy = []
+    s.person.on_ask = lambda question: busy.append(store.load("session-rests")["busy"])
+    await s.h.sessions.start("ask", session_id="session-rests")
+    assert busy == [True] and store.load("session-rests")["busy"] is False
+
+    raising = session({"record": [EXIT_NOTE]})
+
+    async def broken():
+        raise RuntimeError("the person's line dropped")
+
+    raising.person.hear = broken
+    with pytest.raises(RuntimeError):
+        await raising.h.sessions.start("record", session_id="session-raised")
+    assert store.load("session-raised")["busy"] is True   # recovered when a process next starts
+
+
+class _Waiting(ScriptedPerson):
+    """Answers a question only once `go` is set."""
+
+    def __init__(self):
+        super().__init__(["red"])
+        self.asking, self.go = asyncio.Event(), asyncio.Event()
+
+    async def ask(self, question):
+        self.asking.set()
+        await self.go.wait()
+        return await super().ask(question)
+
+
+async def test_two_sessions_ask_at_once_without_waiting_on_each_other(session, tmp_path):   # RT-4
+    from agent_core.core.session import Session
+
+    s = session({"ask": [ASK, EXIT_COLOUR]})
+    store = FileStore(tmp_path / "runs")
+    a, b = _Waiting(), _Waiting()
+    runs = [asyncio.create_task(Session(s.h, f"session-{n}", new_state(), store, p).run("ask")) for n, p in (("a", a), ("b", b))]
+    try:
+        await asyncio.wait_for(asyncio.gather(a.asking.wait(), b.asking.wait()), 5)   # both put before either is answered
+    finally:
+        a.go.set()
+        b.go.set()
+    results = await asyncio.gather(*runs)
+    assert [r.facts for r in results] == [{"colour": "red"}, {"colour": "red"}]

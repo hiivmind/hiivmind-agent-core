@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from agent_core.contracts.context import transcript_handover
@@ -52,10 +53,11 @@ def check_topology(instance: Instance) -> None:
 def new_state() -> dict:
     """A new session's state (design §3.2). `units` maps a node run's checkpoint thread to its entry; `node` is the thread
     of the active node; `temporary` stays None until diversions are built (backlog 48); `started` counts the session's
-    top-level runs."""
+    top-level runs. `read` counts the person's messages taken, `busy` is set while a task runs the session and left set
+    by one that dies, and `user` names whose session it is (runtime design §3.3, §3.4)."""
     return {
         "facts": {}, "units": {}, "node": None, "temporary": None, "menu_waiting": False, "transcript": [],
-        "sequence": None, "status": "open", "started": 0,
+        "sequence": None, "status": "open", "started": 0, "read": 0, "busy": False, "user": "local",
     }
 
 
@@ -63,13 +65,16 @@ class SessionPort:
     """What a node run of the session is given: the session's facts and transcript, its unit entries, and the person as
     the session records them. Each change it makes is saved."""
 
-    def __init__(self, state: dict, store: SessionStore, session_id: str, person: Person):
+    def __init__(self, state: dict, store: SessionStore, session_id: str, person: Person, inbox: bool = False):
         self.state, self._store, self.session_id = state, store, session_id
+        self.inbox = inbox   # the person's replies are the session's inbox, read in order: each is counted in `read`
         self.left = asyncio.Event()   # set when the person has gone
         self.replaying = False   # set while a unit in flight is resumed: what it tells again is not added again
         self.recorded: dict[str, dict] = {}   # by thread: the outputs a node run that ended set while it ran (NODE-9)
         self.labels: list[str] = []   # every run of the session in this process, its sequences' included (SCOPE-7)
         self.failures: list[dict] = []
+        self.run_dirs: set[Path] = set()   # the run directories its runs used, its sequences' included (design §3.5)
+        self.lock = asyncio.Lock()   # the session's person lock: one question at a time, its own runs only (RT-4)
         self.person = RecordingPerson(person, self)
 
     @property
@@ -140,7 +145,11 @@ class SessionPort:
 class RecordingPerson:
     """The person as the session sees them: what they are told and asked, and what they say, goes into the transcript and
     is saved before it is put to them (SS-3). A None from `ask` or `hear` is a person who has gone: the session waits
-    (SS-5)."""
+    (SS-5).
+
+    A message the person sent is delivered in the save that adds its entry and counts it read. While the session replays,
+    the first question or turn is given the last user entry again, with nothing added: it was delivered before the process
+    stopped, to the consumer that now asks again (runtime design §3.3)."""
 
     def __init__(self, person: Person, port: SessionPort):
         self._person, self._port = person, port
@@ -150,16 +159,28 @@ class RecordingPerson:
         await self._person.tell(text)
 
     async def ask(self, question: Question) -> str:
-        self._port.add({"agent": question.text})
-        return self._heard(await self._person.ask(question))
+        about = {"node": question.node, "number": question.number, "inputs": dict(question.inputs)}
+        self._port.add({"agent": question.text, "question": about})
+        delivered = self._delivered()
+        return delivered if delivered is not None else self._heard(await self._person.ask(question))
 
     async def hear(self) -> str:
-        return self._heard(await self._person.hear())
+        delivered = self._delivered()
+        return delivered if delivered is not None else self._heard(await self._person.hear())
+
+    def _delivered(self) -> str | None:
+        port = self._port
+        if port.replaying and port.transcript and "user" in port.transcript[-1]:
+            port.replaying = False
+            return port.transcript[-1]["user"]
+        return None
 
     def _heard(self, reply: str | None) -> str:
         if reply is None:
             self._port.left.set()
             raise SessionWaits()
+        if self._port.inbox:
+            self._port.state["read"] += 1   # saved with the entry
         self._port.add({"user": reply})
         return reply
 
@@ -191,10 +212,15 @@ class Session:
     """One session of the person's (design §3.3): its loop over their turns, run in one `_Run` of the harness for its
     length (TOOL-15), with its state saved through `store` as it changes."""
 
-    def __init__(self, harness: Harness, session_id: str, state: dict, store: SessionStore, person: Person):
+    def __init__(
+        self, harness: Harness, session_id: str, state: dict, store: SessionStore, person: Person, inbox: bool = False,
+    ):
         self._h, self.id, self.state = harness, session_id, state
-        self.port = SessionPort(state, store, session_id, person)
+        for key, value in (("read", 0), ("busy", False), ("user", "local")):   # a state saved before these were kept
+            state.setdefault(key, value)
+        self.port = SessionPort(state, store, session_id, person, inbox)
         self.dir = harness.runs / session_id
+        self.port.run_dirs.add(self.dir)
         self._routed = 0
 
     async def run(self, name: str | None) -> SessionResult:
@@ -207,15 +233,23 @@ class Session:
     async def _session(self, first: Callable[[_Run], Awaitable[None]]) -> SessionResult:
         h, start = self._h, now()
         run = await h.begin(self.dir, session=self.port)
+        rests = False
         try:
+            self.state["busy"] = True   # saved now: a process that dies from here on leaves it set (runtime design §3.3)
+            self.port.save()
             try:
                 await first(run)
                 await self._loop(run)
             except SessionWaits:   # the person has gone: the session is saved and waits for them (SS-5)
                 pass
+            rests = True
         finally:
+            if rests:
+                self.state["busy"] = False
             self.port.save()
             await run.end()
+        if rests:   # a resting session holds no open files (runtime design §3.5)
+            await h.release(self.port.run_dirs)
         state = "ended" if self.state["status"] == "ended" else "waiting"
         record = session_record(
             params=h.params, settings_files=h.settings_files, backend=h.backend_name, attended=h.attended, start=start,
