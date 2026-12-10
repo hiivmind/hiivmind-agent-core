@@ -115,9 +115,17 @@ async def _run(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _command(args: argparse.Namespace) -> int:
+    """The command, and then what the process kept for its runs is ended, whatever the command raised (RT-1)."""
+    try:
+        return await (_run(args) if args.command == "run" else _job(args))
+    finally:
+        agent_core.shutdown()
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    return asyncio.run(_run(args) if args.command == "run" else _job(args))
+    return asyncio.run(_command(args))
 
 
 if __name__ == "__main__":

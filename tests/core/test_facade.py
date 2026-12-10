@@ -655,20 +655,53 @@ async def test_a_resume_of_a_run_the_journal_does_not_know_ends_failed(toy, open
     assert (result.end, result.record.status) == ("failed", "failed") and result.run_id == "nothing-20260101T000000Z-abcdef"
 
 
+async def test_two_sequences_in_one_harness_launch_dbos_once(toy, open_harness, asking, monkeypatch):   # runtime design RT-1
+    from dbos import DBOS
+
+    launched = []
+    launch = DBOS.launch
+    monkeypatch.setattr(DBOS, "launch", lambda *a, **k: (launched.append(1), launch(*a, **k))[1])
+    toy({"plain": PLAIN["plain"] * 2})
+    harness = open_harness(asking.root, **spike())
+    first = await harness.sequences.run("plain_run", {})
+    second = await harness.sequences.run("plain_run", {})
+    assert (first.end, second.end, len(launched)) == ("done", "done", 1)
+
+
+async def test_two_sequences_run_at_once_in_one_harness(toy, open_harness, asking):   # runtime design RT-4
+    toy({"plain": PLAIN["plain"] * 2})
+    harness = open_harness(asking.root, **spike())
+    a, b = await asyncio.gather(
+        harness.sequences.run("plain_run", {}, run_id="a"), harness.sequences.run("plain_run", {}, run_id="b"),
+    )
+    for result, run_id in ((a, "a"), (b, "b")):
+        assert (result.end, result.run_id) == ("done", run_id)
+        assert result.steps == [{"step": 1, "name": "plain", "outcome": "done"}]
+
+
+async def test_a_harness_on_another_journal_is_refused_while_dbos_runs(toy, open_harness, asking, tmp_path):   # plan R1
+    toy({"plain": PLAIN["plain"] * 2})
+    first = await open_harness(asking.root, **spike(runs=tmp_path / "a")).sequences.run("plain_run", {})
+    other = await open_harness(asking.root, **spike(runs=tmp_path / "b")).sequences.run("plain_run", {})
+    assert first.end == "done"
+    assert (other.end, other.record.status) == ("failed", "failed")
+    assert "a/journal.sqlite" in other.record.summary and "b/journal.sqlite" in other.record.summary
+
+
 async def test_the_journal_a_client_registers_is_the_one_a_run_uses(toy, open_harness, asking):
     from agent_core.journals.none import NoJournal
 
     made = []
 
-    def journal(file, name, run_id):
-        made.append((Path(file).name, name, run_id))
+    def journal(file, name):
+        made.append((Path(file).name, name))
         return NoJournal()
 
     toy(PLAIN)
     harness = open_harness(asking.root, **spike())
     harness.extensions.register("journal", "dbos", journal)
     result = await harness.sequences.run("plain_run", {}, run_id="mine")
-    assert result.end == "done" and made == [("journal.sqlite", "spike-corpus", "mine")]
+    assert result.end == "done" and made == [("journal.sqlite", "spike-corpus")]
 
 
 async def test_two_fan_out_runs_that_ask_are_put_one_question_at_a_time_with_their_labels(toy, open_harness, asking):   # Review Focus 4, JOB-6
@@ -774,7 +807,7 @@ async def test_a_resume_of_a_run_that_raised_still_names_its_sequence(toy, open_
     assert again.record.sequence == "chain"
 
 
-async def test_a_cancelled_sequence_run_still_closes_its_journal(toy, open_harness, asking):
+async def test_the_harness_closes_its_journal_when_it_closes_after_a_cancelled_run(toy, open_harness, asking):   # runtime design §3.1
     from agent_core.journals.none import NoJournal
 
     closed = []
@@ -785,9 +818,11 @@ async def test_a_cancelled_sequence_run_still_closes_its_journal(toy, open_harne
 
     toy(raises={"plain": asyncio.CancelledError()})
     harness = open_harness(asking.root, **spike())
-    harness.extensions.register("journal", "dbos", lambda file, name, run_id: Journal())
+    harness.extensions.register("journal", "dbos", lambda file, name: Journal())
     with pytest.raises(asyncio.CancelledError):
         await harness.sequences.run("plain_run", {})
+    assert closed == []   # the journal is the harness's, not the run's
+    await harness.close()
     assert closed == [True]
 
 

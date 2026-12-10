@@ -94,7 +94,7 @@ async def test_a_resumed_run_reenters_the_running_step_with_continue(tmp_path): 
     assert code == 3
     assert [(u["name"], u["intent"], u["thread"]) for u in first] == [("first", "start", "r1/1/0/1"), ("tail", "start", "r1/2/0/1")]
     toy = Toy(tmp_path / "second.log")
-    journal = provider("journal", "dbos")(journal_file, "macro", "r1")
+    journal = provider("journal", "dbos")(journal_file, "macro")
     try:
         result = await macro_of(toy, journal).resume("r1")
     finally:
@@ -108,7 +108,7 @@ async def test_a_resumed_run_sees_the_unit_result_a_finished_step_recorded(tmp_p
     journal_file = tmp_path / "journal.sqlite"
     die_in_tail(tmp_path, journal_file)
     toy = Toy(tmp_path / "second.log")
-    journal = provider("journal", "dbos")(journal_file, "macro", "r1")
+    journal = provider("journal", "dbos")(journal_file, "macro")
     try:
         result = await macro_of(toy, journal).resume("r1")
         from dbos import DBOS

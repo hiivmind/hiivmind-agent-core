@@ -13,6 +13,7 @@ _EXPORTS = {
     "Outcome": "agent_core.contracts.values",
     "new_run_id": "agent_core.core.facade",
     "open": "agent_core.core.facade",
+    "shutdown": "agent_core.core.facade",
 }
 
 __all__ = sorted(_EXPORTS)
