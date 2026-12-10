@@ -124,6 +124,14 @@ async def test_messages_sent_while_listening_are_each_handled_once(opened):   # 
     assert [e["node"] for e in entries if "node" in e] == ["record", "record"]
 
 
+async def test_a_session_sent_a_message_is_no_longer_listening(opened):   # a front end prompts only while it waits
+    h = opened({})
+    session_id = h.sessions.open()
+    await until(lambda: status(h, session_id) == "listening")
+    h.sessions.send(session_id, "hello")
+    assert status(h, session_id) == "working"
+
+
 async def test_two_sessions_run_at_once(opened):   # RT-3
     h = opened({"@routing": [enter("lookup", {"name": "alpha"})], "lookup": LOOKUP, "ask": [ASK, EXIT_COLOUR]})
     release = threading.Event()

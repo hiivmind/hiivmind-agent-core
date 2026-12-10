@@ -390,3 +390,60 @@ def test_a_named_node_whose_check_fails_is_told_and_the_session_goes_on(session)
     told = done.stdout.splitlines()
     assert "The register does not hold not given." in told
     assert told[told.index("The register does not hold not given.") + 1].startswith("> ")   # then the person is heard
+
+
+MENU = "menu:\n  - {label: Record, node: record}\n  - {label: Ask, node: ask}\n"
+
+
+def with_menu(session):
+    topology = session.instance.parent / "topology.yaml"
+    topology.write_text(topology.read_text() + MENU)
+
+
+def test_one_process_runs_two_requests_and_a_question(session):                                 # runtime design E1, RT-7
+    with_menu(session)
+    done = session(stdin="1\n2\nblue\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "[ask#2] Which colour?" in done.stdout.splitlines()   # the harness's second node run, after `record`
+    record = json.loads((session.instance.parent / "runs" / _id(done) / "record.json").read_text())
+    assert record["facts"] == {"note": "n", "colour": "red"} and record["attended"] is True
+
+
+def test_typed_ahead_lines_are_each_handled(session):                                           # runtime design E4, RT-2, RT-3
+    with_menu(session)
+    done = session(stdin="1\n2\nblue\n")   # all three in the inbox before the session first listens
+    assert done.returncode == 0, done.stdout + done.stderr
+    directory = session.instance.parent / "runs" / _id(done)
+    inbox = [json.loads(line)["text"] for line in (directory / "inbox.jsonl").read_text().splitlines()]
+    state = json.loads((directory / "session.json").read_text())
+    assert inbox == ["1", "2", "blue"]   # each line kept on disk as it was typed
+    assert [e["user"] for e in state["transcript"] if "user" in e] == inbox and state["read"] == 3
+
+
+def test_a_session_left_busy_is_carried_on_when_the_next_run_starts(session):                  # runtime design E3, Q1
+    from agent_core.core.session import new_state
+
+    busy = "session-20261211T000000Z-0b05ed"
+    state = new_state()   # the process running it died inside `record`
+    thread = f"{busy}/1"
+    state.update(busy=True, transcript=[{"user": "record it"}], node=thread, started=1,
+                 units={thread: {"node": "record", "inputs": {}, "backend": "scripted"}})
+    directory = session.instance.parent / "runs" / busy
+    directory.mkdir(parents=True)
+    (directory / "session.json").write_text(json.dumps(state))
+    done = session()   # a new session, with nothing typed
+    assert done.returncode == 0, done.stdout + done.stderr
+    after = json.loads((directory / "session.json").read_text())
+    assert after["transcript"][-1] == {"node": "record", "inputs": {}, "outcome": "done"} and after["busy"] is False
+    assert after["facts"] == {"note": "n"}
+
+
+def test_resume_prints_what_was_said_since_the_person_last_spoke(session):                      # runtime design E7
+    left = session("ask")
+    session_id = _id(left)
+    resumed = session("--resume", session_id, stdin="red\n")
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    assert resumed.stdout.splitlines()[:2] == [f"session {session_id}", "[ask#1] Which colour?"]
+    assert resumed.stdout.count("Which colour?") == 1
+    record = json.loads((session.instance.parent / "runs" / session_id / "record.json").read_text())
+    assert record["facts"] == {"colour": "red"}

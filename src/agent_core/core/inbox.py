@@ -36,6 +36,7 @@ class InboxPerson:
         return await self._message()
 
     def arrived(self) -> None:
+        self.listening = False   # no longer waiting: a front end shows no prompt for the message just sent
         self._arrived.set()
 
     def leave(self) -> None:

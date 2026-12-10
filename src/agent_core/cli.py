@@ -4,17 +4,20 @@
 `failed` or the run raised; 2: the run could not start (JOB-17).
 
 `agent-core run <instance.yaml> [NAME]` opens a session at the terminal, and `--resume SESSION_ID` carries one on
-(RUN-1). Exit 0: the session ended, or is saved and waits; 1: it raised, or its record cannot be written; 2: it could not
-start.
+(RUN-1): each line typed is put in the session's inbox, and the transcript is printed as it grows (runtime design §3.4,
+RT-7). Sessions a process left busy are carried on first (Q1). Exit 0: the session ended, or is saved and waits; 1: it
+raised, or its record cannot be written; 2: it could not start.
 """
 
 import argparse
 import asyncio
 import sys
+import threading
 from collections.abc import Sequence
 from pathlib import Path
 
 import agent_core
+from agent_core.person.terminal import label
 
 
 def _param(text: str) -> tuple[str, str]:
@@ -90,6 +93,80 @@ async def _job(args: argparse.Namespace) -> int:
     return 1 if result.end == "failed" else 0
 
 
+class _Shown:
+    """What the person has been shown of a session's transcript: what the agent said, each question with its unit's label,
+    and `> ` when the session waits for them. What they typed is on their terminal already."""
+
+    def __init__(self, sessions, session_id: str, after: int):
+        self._sessions, self._id, self.after = sessions, session_id, after
+        self.prompted = False
+
+    def show(self) -> str:
+        """Print what was added since the last call; the session's status."""
+        entries, status = self._sessions.read(self._id, self.after)
+        self.after += len(entries)
+        for entry in entries:
+            if "question" in entry:
+                about = entry["question"]
+                self._print(f"[{label(about['node'], about['number'], about['inputs'])}] {entry['agent']}")
+            elif "agent" in entry:
+                self._print(entry["agent"])
+        if status == "listening":
+            self.prompt()
+        return status
+
+    def prompt(self) -> None:
+        if not self.prompted:
+            print("> ", end="", flush=True)
+            self.prompted = True
+
+    def _print(self, text: str) -> None:
+        print(text, flush=True)
+        self.prompted = False
+
+    async def follow(self) -> None:
+        while True:
+            self.show()
+            await asyncio.sleep(0.1)
+
+
+def _typed(loop: asyncio.AbstractEventLoop, lines: asyncio.Queue) -> None:
+    """Each line typed, then None at the end of input. A thread of its own that does not keep the process alive: a
+    session that ends does not wait for the next line."""
+    for line in iter(sys.stdin.readline, ""):
+        loop.call_soon_threadsafe(lines.put_nowait, line.removesuffix("\n"))
+    loop.call_soon_threadsafe(lines.put_nowait, None)
+
+
+async def _terminal(sessions, session_id: str, after: int):
+    """Put each line typed in the session's inbox while printing what it says, until the input ends or the session does;
+    then every session in the process is told its person has gone, and rests (runtime design §3.3): the session's result,
+    or None when no task ran it in this process."""
+    shown, lines = _Shown(sessions, session_id, after), asyncio.Queue()
+    threading.Thread(target=_typed, args=(asyncio.get_running_loop(), lines), daemon=True).start()
+    while shown.show() != "ended":
+        try:
+            line = await asyncio.wait_for(lines.get(), 0.1)
+        except TimeoutError:
+            continue
+        if line is None:
+            break
+        shown.prompted = False   # the line typed ended the prompt's line
+        sessions.send(session_id, line)
+    printer = asyncio.ensure_future(shown.follow())
+    try:
+        result = await sessions.settle(session_id)
+        await sessions.settle()
+    finally:
+        printer.cancel()
+    shown.show()
+    if result is not None and result.state == "waiting":
+        shown.prompt()   # it waits for the person, whose input has ended
+    if shown.prompted:
+        print(flush=True)
+    return result
+
+
 async def _run(args: argparse.Namespace) -> int:
     session_id = args.resume or agent_core.new_run_id("session")
     try:
@@ -97,16 +174,26 @@ async def _run(args: argparse.Namespace) -> int:
             args.instance, backend=args.backend, settings=args.settings, params=dict(args.param), person="terminal",
             resume=args.resume,
         ) as harness:
+            sessions = harness.sessions
+            sessions.recover()
             print(f"session {session_id}", flush=True)
+            after = 0
             if args.resume:
-                result = await harness.sessions.resume(session_id)
+                entries, status = sessions.read(session_id)
+                if status == "ended":
+                    raise agent_core.RunCannotStart(f"session {session_id} has ended")   # E9
+                said = [n for n, entry in enumerate(entries) if "user" in entry]
+                after = said[-1] + 1 if said else 0   # what was said since the person last spoke
             else:
-                result = await harness.sessions.start(args.name, session_id=session_id)
+                sessions.open(args.name, session_id=session_id)
+            result = await _terminal(sessions, session_id, after)
     except agent_core.RunCannotStart as e:
         print(f"error: {e}", flush=True)
         return 2
-    if result.state == "waiting":
+    if result is None or result.state == "waiting":
         print(f"session {session_id} saved; resume with: agent-core run {args.instance} --resume {session_id}", flush=True)
+    if result is None:   # nothing ran: its record is the last run's
+        return 0
     try:  # as a job's record is written (RP-6, Q7)
         (result.session_dir / "record.json").write_text(result.record.to_json())
     except (TypeError, OSError) as e:
