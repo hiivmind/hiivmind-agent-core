@@ -32,6 +32,7 @@ from agent_core.contracts.policy import NodeState, Policy
 from agent_core.contracts.journal import RunJournal
 from agent_core.contracts.registry import REGISTERED, REGISTERED_BACKENDS
 from agent_core.contracts.resources import ResourceSource
+from agent_core.contracts.store import SessionStore
 from agent_core.contracts.topology import Check, FragmentDef, NodeContract
 from agent_core.contracts.unit import DeclaredTools, Intent, Unit, UnitResult
 from agent_core.contracts.values import FAILED, HarnessReason, Message, Outcome
@@ -42,6 +43,7 @@ from agent_core.core.declared import resolve
 from agent_core.core.events import EventHub
 from agent_core.core.functions import FunctionTool, describe, import_declared
 from agent_core.core.instance import Instance, InstanceError, load_instance
+from agent_core.core.inbox import SessionTasks
 from agent_core.core.macro import Macro
 from agent_core.core.threads import in_thread
 from agent_core.core.policy import NodePolicy, QuietPolicy
@@ -371,36 +373,96 @@ class _Sequences:
 
 
 class _Sessions:
-    """Sessions at the terminal (SS-1): started, or resumed by their id, with the harness's person."""
+    """Sessions: started or resumed by their id with the harness's person (SS-1), or driven by messages through their
+    inbox, a task per busy session (runtime design §3.3)."""
 
     def __init__(self, harness: Harness):
         self._h = harness
+        self._made: SessionStore | None = None
+        self._made_tasks: SessionTasks | None = None
 
-    def _store(self):
-        return self._h.lookup("store", "file")(self._h.runs)
+    def _store(self) -> SessionStore:
+        """One store for the harness's life: the claims this process holds are kept in it."""
+        if self._made is None:
+            self._made = self._h.lookup("store", "file")(self._h.runs)
+        return self._made
 
-    async def start(self, name: str | None = None, *, session_id: str | None = None) -> SessionResult:
+    @property
+    def _tasks(self) -> SessionTasks:
+        if self._made_tasks is None:
+            self._made_tasks = SessionTasks(self._h, self._store())
+        return self._made_tasks
+
+    def _new(self, name: str | None, session_id: str | None, user: str) -> tuple[str, SessionStore, dict]:
         h = self._h
         topology = h.instance.topology
         if name is not None and name not in topology.nodes and name not in topology.sequences:
             raise RunCannotStart(unknown_name(topology, name))   # GW-4c
         check_topology(h.instance)   # SS-12
         session_id, store, state = session_id or new_run_id("session"), self._store(), new_state()
+        state["user"] = user
         store.save(session_id, state)
         h.keep_recipe(session_id)   # SET-12
-        return await Session(h, session_id, state, store, h.person()).run(name)
+        return session_id, store, state
+
+    def _saved(self, session_id: str) -> dict:
+        state = self._store().load(session_id)
+        if state is None:
+            raise RunCannotStart(f"no session {session_id}")   # E9
+        return state
+
+    async def start(self, name: str | None = None, *, session_id: str | None = None) -> SessionResult:
+        session_id, store, state = self._new(name, session_id, "local")
+        return await Session(self._h, session_id, state, store, self._h.person()).run(name)
 
     async def resume(self, session_id: str) -> SessionResult:
         h = self._h
         check_topology(h.instance)
-        store = self._store()
-        state = store.load(session_id)
-        if state is None:
-            raise RunCannotStart(f"no session {session_id}")   # E9
+        state = self._saved(session_id)
         if state["status"] == "ended":
             raise RunCannotStart(f"session {session_id} has ended")   # E9
         h.keep_recipe(session_id)   # the recipe as merged at this resume (SET-13)
-        return await Session(h, session_id, state, store, h.person()).resume()
+        return await Session(h, session_id, state, self._store(), h.person()).resume()
+
+    def open(self, name: str | None = None, *, session_id: str | None = None, user: str = "local") -> str:
+        """A new session, its task started: entered at `name`, or opened with the greeting and the menu."""
+        session_id, _, _ = self._new(name, session_id, user)
+        self._tasks.start(session_id, name, new=True)
+        return session_id
+
+    def send(self, session_id: str, text: str) -> int:
+        """Put a message in the session's inbox, on disk before this returns, and start or wake its task: the message's
+        index. Refused, with nothing put, for no session, one that has ended, and one another process holds (R1)."""
+        state, store, tasks = self._saved(session_id), self._store(), self._tasks
+        if state["status"] == "ended":
+            raise RunCannotStart(f"session {session_id} has ended")
+        if not tasks.running(session_id) and not store.claim(session_id):
+            raise RunCannotStart(f"session {session_id} is open in another process")
+        index = store.append(session_id, text)
+        tasks.start(session_id)
+        return index
+
+    def read(self, session_id: str, after: int = 0) -> tuple[list[dict], str]:
+        """The transcript's entries after the first `after`, and whether the session is working, listening (its task
+        waits for a message), resting or ended."""
+        tasks = self._tasks
+        state = tasks.state(session_id) or self._saved(session_id)
+        if state["status"] == "ended":
+            status = "ended"
+        elif not tasks.running(session_id):
+            status = "resting"
+        else:
+            status = "listening" if tasks.listening(session_id) else "working"
+        return list(state["transcript"][after:]), status
+
+    async def settle(self, session_id: str | None = None) -> SessionResult | None:
+        """Tell every session (or the one named) that its person has gone, and wait for each to rest or end: the named
+        session's last result in this process."""
+        return await self._tasks.settle(session_id)
+
+    async def close(self) -> None:
+        if self._made_tasks is not None:
+            await self._made_tasks.close()
 
 
 class _Tools:
@@ -459,6 +521,7 @@ class Harness:
         person: Person | str | None,
         runs: Path | None,
         resume: str | None = None,
+        idle: float = 300.0,
     ):
         self.root = instance_yaml.resolve().parent
         self.held: dict[str, dict[str, object]] = {kind: {} for kind in KINDS}   # what a client registered
@@ -485,6 +548,7 @@ class Harness:
         self.hub = EventHub()
         self.person_lock = asyncio.Lock()
         self.started = 0
+        self.idle = idle   # seconds a session task waits for a message before the session rests (runtime design §3.3)
         self.summaries = 0
         self.functions: dict[str, FunctionTool] = {}
         self.servers: dict[str, dict] = {}
@@ -660,10 +724,12 @@ class Harness:
         return _Recorded(self.backend(name), run)
 
     async def close(self) -> None:
-        """Close the backends and the journal this harness made. The process's DBOS stays (RT-1): `shutdown` ends it."""
+        """Stop the session tasks (each session stays busy, for recovery), then close the backends and the journal this
+        harness made. The process's DBOS stays (RT-1): `shutdown` ends it."""
         if self._closed:
             return
         self._closed = True
+        await self._sessions.close()
         if self._journal is not None:
             await self._journal.close()
         for backend in self._backends.values():
@@ -694,13 +760,18 @@ def open(
     person: Person | str | None = None,
     runs: Path | None = None,
     resume: str | None = None,
+    idle: float = 300.0,
 ) -> Harness:
     """Open the harness on an instance: load `instance` and its `settings` and `params`, and the backend (the instance's, or
     `backend`). `person` is a `Person`, or a name the registry knows (`terminal`, `nobody`); None is nobody. `runs` is where
     runs are kept (default: `<instance directory>/runs`). `resume` is the id of a run or session whose kept settings are
     used, with `settings` and `params` layered on top (SET-13). Whatever stops the run before it can start raises
-    `RunCannotStart` (TOOL-16, REG-2, SET-3, INST-1). Tool servers are connected when the first run starts."""
+    `RunCannotStart` (TOOL-16, REG-2, SET-3, INST-1). Tool servers are connected when the first run starts. `idle` is how
+    long a session task waits for a message before its session rests."""
     try:
-        return Harness(Path(instance), backend=backend, settings=settings, params=params, person=person, runs=runs, resume=resume)
+        return Harness(
+            Path(instance), backend=backend, settings=settings, params=params, person=person, runs=runs, resume=resume,
+            idle=idle,
+        )
     except (InstanceError, SettingsError) as e:
         raise RunCannotStart(str(e)) from e
