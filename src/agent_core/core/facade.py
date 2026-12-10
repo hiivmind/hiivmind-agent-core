@@ -380,6 +380,7 @@ class _Sessions:
         self._h = harness
         self._made: SessionStore | None = None
         self._made_tasks: SessionTasks | None = None
+        self._running: set[str] = set()   # sessions run here through `start` or `resume`, with a person of the caller's
 
     def _store(self) -> SessionStore:
         """One store for the harness's life: the claims this process holds are kept in it."""
@@ -400,7 +401,7 @@ class _Sessions:
             raise RunCannotStart(unknown_name(topology, name))   # GW-4c
         check_topology(h.instance)   # SS-12
         session_id, store, state = session_id or new_run_id("session"), self._store(), new_state()
-        state["user"] = user
+        state["user"], state["enter"] = user, name   # where it is entered, until it first runs
         store.save(session_id, state)
         h.keep_recipe(session_id)   # SET-12
         return session_id, store, state
@@ -411,33 +412,63 @@ class _Sessions:
             raise RunCannotStart(f"no session {session_id}")   # E9
         return state
 
+    async def _held(self, session_id: str, run: Callable[[], Awaitable[SessionResult]]) -> SessionResult:
+        """Run a session with a person of the caller's, holding it against every other process (R1)."""
+        store, claimed = self._store(), not self._tasks.running(session_id)
+        if claimed and not store.claim(session_id):
+            raise RunCannotStart(f"session {session_id} is open in another process")
+        self._running.add(session_id)
+        try:
+            return await run()
+        finally:
+            self._running.discard(session_id)
+            if claimed:
+                store.release(session_id)
+
     async def start(self, name: str | None = None, *, session_id: str | None = None) -> SessionResult:
         session_id, store, state = self._new(name, session_id, "local")
-        return await Session(self._h, session_id, state, store, self._h.person()).run(name)
+        return await self._held(session_id, lambda: Session(self._h, session_id, state, store, self._h.person()).run(name))
 
     async def resume(self, session_id: str) -> SessionResult:
         h = self._h
         check_topology(h.instance)
-        state = self._saved(session_id)
-        if state["status"] == "ended":
-            raise RunCannotStart(f"session {session_id} has ended")   # E9
-        h.keep_recipe(session_id)   # the recipe as merged at this resume (SET-13)
-        return await Session(h, session_id, state, self._store(), h.person()).resume()
+        self._saved(session_id)
+
+        async def run() -> SessionResult:
+            state = self._saved(session_id)   # as it stands now that this process holds it
+            if state["status"] == "ended":
+                raise RunCannotStart(f"session {session_id} has ended")   # E9
+            h.keep_recipe(session_id)   # the recipe as merged at this resume (SET-13)
+            return await Session(h, session_id, state, self._store(), h.person()).resume()
+
+        return await self._held(session_id, run)
 
     def open(self, name: str | None = None, *, session_id: str | None = None, user: str = "local") -> str:
-        """A new session, its task started: entered at `name`, or opened with the greeting and the menu."""
+        """A new session, its task started: entered at `name`, or opened with the greeting and the menu. A saved
+        `session_id` is opened again as it stands, keeping the settings it is opened with now (SET-13), and refused once
+        it has ended; its task starts with its next message."""
+        if session_id is not None and self._store().load(session_id) is not None:
+            check_topology(self._h.instance)
+            if self._saved(session_id)["status"] == "ended":
+                raise RunCannotStart(f"session {session_id} has ended")   # E9
+            self._h.keep_recipe(session_id)
+            return session_id
         session_id, _, _ = self._new(name, session_id, user)
-        self._tasks.start(session_id, name, new=True)
+        self._tasks.start(session_id)
         return session_id
 
     def send(self, session_id: str, text: str) -> int:
         """Put a message in the session's inbox, on disk before this returns, and start or wake its task: the message's
         index. Refused, with nothing put, for no session, one that has ended, and one another process holds (R1)."""
-        state, store, tasks = self._saved(session_id), self._store(), self._tasks
-        if state["status"] == "ended":
-            raise RunCannotStart(f"session {session_id} has ended")
-        if not tasks.running(session_id) and not store.claim(session_id):
+        store, tasks = self._store(), self._tasks
+        self._saved(session_id)
+        running = tasks.running(session_id)
+        if not running and not store.claim(session_id):
             raise RunCannotStart(f"session {session_id} is open in another process")
+        if self._saved(session_id)["status"] == "ended":   # as it stands now that this process holds it
+            if not running:
+                store.release(session_id)
+            raise RunCannotStart(f"session {session_id} has ended")
         index = store.append(session_id, text)
         tasks.start(session_id)
         return index
@@ -462,7 +493,7 @@ class _Sessions:
         store, tasks, started = self._store(), self._tasks, []
         for session_id in store.sessions():
             state = store.load(session_id)
-            if state is None or state["status"] == "ended" or tasks.running(session_id):
+            if state is None or state["status"] == "ended" or tasks.running(session_id) or session_id in self._running:
                 continue
             if not state.get("busy") and not store.messages(session_id, state.get("read", 0)):
                 continue
@@ -743,7 +774,7 @@ class Harness:
 
     async def release(self, run_dirs: set[Path]) -> None:
         """Close what every backend this harness made holds open for these run directories (runtime design §3.5)."""
-        for backend in self._backends.values():
+        for backend in list(self._backends.values()):   # a unit of another session may make one meanwhile
             await backend.release(run_dirs)
 
     async def close(self) -> None:

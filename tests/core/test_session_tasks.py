@@ -31,17 +31,17 @@ def enter(node, inputs=None):
 
 @pytest.fixture
 async def opened(tmp_path):
-    """`opened(scripts, idle=5)`: a harness on the conformance instance, the scripted backend, runs in the test's own
-    directory; no person is given, as a front end gives none."""
+    """`opened(scripts, idle=5, person=None)`: a harness on the conformance instance, the scripted backend, runs in the
+    test's own directory; no person is given, as a front end gives none."""
     harnesses = []
 
-    def make(scripts, idle=5.0):
+    def make(scripts, idle=5.0, person=None):
         directory = tmp_path / f"scripts-{len(harnesses)}"
         directory.mkdir()
         for node, steps in scripts.items():
             (directory / f"{node}.json").write_text(json.dumps(steps))
         harness = agent_core.open(CONFORMANCE / "instance" / "instance.yaml", backend="scripted", runs=tmp_path / "runs",
-                                  params={"SCRIPTS": str(directory)}, idle=idle)
+                                  params={"SCRIPTS": str(directory)}, idle=idle, person=person)
         harnesses.append(harness)
         return harness
 
@@ -258,3 +258,101 @@ async def test_an_ended_or_resting_session_is_not_recovered(opened, tmp_path):
     h = opened({})
     assert h.sessions.recover() == []
     assert status(h, SESSION) == "ended" and status(h, "session-resting") == "resting"
+
+
+# --- final review (2026-12-11) ---------------------------------------------------------------------------------------
+
+
+async def test_closing_the_harness_releases_the_claims_of_tasks_it_stopped(opened, tmp_path):   # final review 5
+    saved(tmp_path / "runs", busy=True, transcript=[{"user": "record it"}])
+    h = opened({})
+    assert h.sessions.recover() == [SESSION]
+    await h.close()   # before the task ran at all
+    assert FileStore(tmp_path / "runs").claim(SESSION) is True   # another store: the claim is free
+
+
+async def test_settle_raises_what_a_task_raised_before_it_was_settled(opened):   # final review 8
+    h = opened({})   # no routing script: routing the message raises
+    session_id = h.sessions.open()
+    await until(lambda: status(h, session_id) == "listening")
+    h.sessions.send(session_id, "hello")
+    await until(lambda: status(h, session_id) == "resting")
+    with pytest.raises(FileNotFoundError):
+        await h.sessions.settle()
+
+
+async def test_replies_from_a_person_of_the_callers_own_do_not_move_the_inbox_on(opened):   # final review 7
+    from session_support import ScriptedPerson
+
+    h = opened({"@routing": [enter("record")], "record": [EXIT_NOTE]}, person=ScriptedPerson(["hello", None]))
+    left = await h.sessions.start(session_id=SESSION)
+    assert left.state == "waiting"
+    assert h.sessions.send(SESSION, "again") == 0
+    await h.sessions.settle(SESSION)
+    assert said(h, SESSION) == ["hello", "again"]
+
+
+async def test_a_named_session_whose_task_never_ran_enters_its_name_when_recovered(opened):   # final review 2
+    first = opened({})
+    session_id = first.sessions.open("ask")
+    first.sessions.send(session_id, "red")   # typed ahead, and the process stopped before the task began
+    await first.close()
+    second = opened({"ask": [ASK, EXIT_COLOUR]})
+    assert second.sessions.recover() == [session_id]
+    assert (await second.sessions.settle(session_id)).facts == {"colour": "red"}
+    assert any("question" in e for e in second.sessions.read(session_id)[0])   # `ask` asked; the reply was not routed
+
+
+async def test_a_session_run_through_start_is_held_against_another_harness(opened):   # final review 3
+    from session_support import ScriptedPerson
+
+    asking = asyncio.Event()
+    go = asyncio.Event()
+
+    class Waiting(ScriptedPerson):
+        async def ask(self, question):
+            asking.set()
+            await go.wait()
+            return await super().ask(question)
+
+    h = opened({"ask": [ASK, EXIT_COLOUR]}, person=Waiting(["red", None]))
+    run = asyncio.create_task(h.sessions.start("ask", session_id=SESSION))
+    try:
+        await asyncio.wait_for(asking.wait(), 5)   # busy, mid-question
+        other = opened({})
+        assert other.sessions.recover() == []
+        with pytest.raises(RunCannotStart, match="is open in another process"):
+            await other.sessions.resume(SESSION)
+    finally:
+        go.set()
+    assert (await run).facts == {"colour": "red"}
+
+
+async def test_send_refuses_a_session_that_ended_while_it_took_the_claim(opened, tmp_path, monkeypatch):   # final review 10
+    saved(tmp_path / "runs")
+    claim = FileStore.claim
+
+    def ended_meanwhile(self, session_id):   # another process ends the session and lets it go just before the claim
+        state = self.load(session_id)
+        state["status"] = "ended"
+        self.save(session_id, state)
+        return claim(self, session_id)
+
+    monkeypatch.setattr(FileStore, "claim", ended_meanwhile)
+    h = opened({})
+    with pytest.raises(RunCannotStart, match="has ended"):
+        h.sessions.send(SESSION, "hello")
+    assert FileStore(tmp_path / "runs").messages(SESSION, 0) == []
+
+
+async def test_releasing_survives_a_backend_made_meanwhile(opened, monkeypatch):   # final review 11
+    from agent_core.backends.scripted import ScriptedBackend, ScriptedSettings
+
+    h = opened({})
+    h.extensions.register("backend", "other", (ScriptedBackend, ScriptedSettings))
+
+    async def release(self, run_dirs):   # while it closes, another session's unit needs a backend not made yet
+        h.backend("other")
+
+    monkeypatch.setattr(ScriptedBackend, "release", release)
+    await h.release({h.runs / SESSION})

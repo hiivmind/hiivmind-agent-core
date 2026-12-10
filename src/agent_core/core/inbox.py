@@ -62,16 +62,16 @@ class InboxPerson:
 
 
 class SessionTasks:
-    """At most one task per session in this process. A task claims its session, runs it (a new one from its start, else
-    resumed) until it rests or ends, and runs it again while unread messages remain; it releases the claim when it ends.
-    A task that raises leaves the session busy, for recovery (design §3.3)."""
+    """At most one task per session in this process. A task claims its session, runs it (from its start if it never ran,
+    else resumed) until it rests or ends, and runs it again while unread messages remain; it releases the claim when it
+    ends. A session that raises stays busy, for recovery (design §3.3); `settle` raises what it raised."""
 
     def __init__(self, harness: Harness, store: SessionStore):
         self._h, self._store = harness, store
         self._tasks: dict[str, asyncio.Task] = {}
         self._persons: dict[str, InboxPerson] = {}
         self._live: dict[str, dict] = {}   # the state a task's session holds, read while it runs
-        self._ended: dict[str, SessionResult | BaseException] = {}   # each session's last run in this process
+        self._ended: dict[str, SessionResult | Exception] = {}   # each session's last run in this process
         self._gone: set[str] = set()   # sessions whose person has left: each rests at its next turn with no message
 
     def running(self, session_id: str) -> bool:
@@ -84,16 +84,16 @@ class SessionTasks:
         person = self._persons.get(session_id)
         return person is not None and person.listening
 
-    def start(self, session_id: str, name: str | None = None, new: bool = False) -> None:
+    def start(self, session_id: str) -> None:
         """Start the session's task, or wake the one it has."""
         if session_id in self._tasks:
             person = self._persons.get(session_id)
             if person is not None:
                 person.arrived()
             return
-        self._tasks[session_id] = asyncio.create_task(self._run(session_id, name, new), name=session_id)
+        self._tasks[session_id] = asyncio.create_task(self._run(session_id), name=session_id)
 
-    async def _run(self, session_id: str, name: str | None, new: bool) -> None:
+    async def _run(self, session_id: str) -> None:
         store = self._store
         try:
             if not store.claim(session_id):
@@ -101,17 +101,18 @@ class SessionTasks:
             while True:
                 state = store.load(session_id)
                 assert state is not None   # a task is started only for a saved session
+                never = not state["transcript"] and state["node"] is None and state["sequence"] is None
                 person = InboxPerson(store, session_id, state.get("read", 0), self._h.idle)
                 if session_id in self._gone:
                     person.leave()
-                session = Session(self._h, session_id, state, store, person)
+                session = Session(self._h, session_id, state, store, person, inbox=True)
                 self._persons[session_id], self._live[session_id] = person, session.state
-                try:
-                    result = await (session.run(name) if new else session.resume())
-                except BaseException as e:
+                try:   # a session that never ran is entered where it was opened, even after a crash (final review 2)
+                    result = await (session.run(state.get("enter")) if never else session.resume())
+                except Exception as e:
                     self._ended[session_id] = e
-                    raise
-                self._ended[session_id], new = result, False
+                    return
+                self._ended[session_id] = result
                 if result.state == "ended" or not store.messages(session_id, session.state["read"]):
                     return   # it rests; a message that came after its last wait was read on the line above
         finally:
@@ -134,20 +135,24 @@ class SessionTasks:
             await asyncio.gather(*waiting, return_exceptions=True)
         finally:
             self._gone.difference_update(names)
-        if session_id is None:
-            for name in names:
-                ended = self._ended.get(name)
-                if isinstance(ended, BaseException):
-                    raise ended
-            return None
-        ended = self._ended.get(session_id)
-        if isinstance(ended, BaseException):
-            raise ended
-        return ended
+        if session_id is not None:
+            ended = self._ended.get(session_id)
+            if isinstance(ended, Exception):
+                del self._ended[session_id]   # raised once
+                raise ended
+            return ended
+        for name, ended in list(self._ended.items()):   # those that raised before this was called too
+            if isinstance(ended, Exception):
+                del self._ended[name]
+                raise ended
+        return None
 
     async def close(self) -> None:
-        """Stop every task: each session is saved as it stands and stays busy, for recovery."""
-        tasks = list(self._tasks.values())
+        """Stop every task: each session is saved as it stands and stays busy, for recovery. A task stopped before it
+        began still holds the claim `send` or `recover` took for it: each is released."""
+        names, tasks = list(self._tasks), list(self._tasks.values())
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        for name in names:
+            self._store.release(name)

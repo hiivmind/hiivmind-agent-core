@@ -334,11 +334,18 @@ def session(tmp_path):
         (directory / f"{node}.json").write_text(json.dumps(steps))
     environment = {**os.environ, "AGENT_CORE_SCRIPTED_SCRIPTS": str(directory), "AGENT_CORE_RUN_DIR": str(tmp_path)}
 
-    def run(*args, stdin=""):
-        command = [sys.executable, "-m", "agent_core.cli", "run", str(root / "instance.yaml"), *args]
-        return subprocess.run(command, input=stdin, capture_output=True, text=True, cwd=REPO, env=environment, timeout=300)
+    def command(*args):
+        return [sys.executable, "-m", "agent_core.cli", "run", str(root / "instance.yaml"), *args]
 
-    run.instance = root / "instance.yaml"
+    def run(*args, stdin=""):
+        return subprocess.run(command(*args), input=stdin, capture_output=True, text=True, cwd=REPO, env=environment, timeout=300)
+
+    def start(*args):
+        """The command with its standard input left open."""
+        return subprocess.Popen(command(*args), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, cwd=REPO, env=environment)
+
+    run.instance, run.start, run.scripts = root / "instance.yaml", start, directory
     return run
 
 
@@ -447,3 +454,24 @@ def test_resume_prints_what_was_said_since_the_person_last_spoke(session):      
     assert resumed.stdout.count("Which colour?") == 1
     record = json.loads((session.instance.parent / "runs" / session_id / "record.json").read_text())
     assert record["facts"] == {"colour": "red"}
+
+
+def test_a_session_that_raises_ends_the_command_while_input_is_still_open(session):           # final review 4
+    child = session.start()   # no routing script: routing the first line raises
+    try:
+        child.stdin.write("hello\n")
+        child.stdin.flush()
+        child.wait(timeout=60)   # the person has not ended their input
+    finally:
+        child.kill()
+        out, err = child.communicate()
+    assert child.returncode == 1 and "FileNotFoundError" in err, out + err
+
+
+def test_resume_keeps_the_settings_it_was_given(session):                                     # final review 9, SET-13
+    left = session("ask")
+    session_id = _id(left)
+    resumed = session("--resume", session_id, "--param", f"SCRIPTS={session.scripts}", stdin="red\n")
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    kept = json.loads((session.instance.parent / "runs" / session_id / "settings.json").read_text())
+    assert kept["params"] == {"SCRIPTS": str(session.scripts)}

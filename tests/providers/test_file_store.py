@@ -54,6 +54,15 @@ def test_a_last_line_cut_off_by_a_crash_is_not_a_message(tmp_path):
     assert store.messages("s", 0) == ["a", "c"]
 
 
+def test_a_last_line_whole_but_not_ended_is_not_a_message(tmp_path):   # final review 6: cut just before its newline
+    store = FileStore(tmp_path)
+    (tmp_path / "s").mkdir()
+    (tmp_path / "s" / "inbox.jsonl").write_text('{"text": "a"}\n{"text": "b"}')
+    assert store.messages("s", 0) == ["a"]
+    assert store.append("s", "c") == 1
+    assert store.messages("s", 0) == ["a", "c"]
+
+
 def test_sessions_lists_the_ids_with_a_saved_state(tmp_path):
     store = FileStore(tmp_path)
     store.save("session-b", {})

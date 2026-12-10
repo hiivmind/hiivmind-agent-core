@@ -65,8 +65,9 @@ class SessionPort:
     """What a node run of the session is given: the session's facts and transcript, its unit entries, and the person as
     the session records them. Each change it makes is saved."""
 
-    def __init__(self, state: dict, store: SessionStore, session_id: str, person: Person):
+    def __init__(self, state: dict, store: SessionStore, session_id: str, person: Person, inbox: bool = False):
         self.state, self._store, self.session_id = state, store, session_id
+        self.inbox = inbox   # the person's replies are the session's inbox, read in order: each is counted in `read`
         self.left = asyncio.Event()   # set when the person has gone
         self.replaying = False   # set while a unit in flight is resumed: what it tells again is not added again
         self.recorded: dict[str, dict] = {}   # by thread: the outputs a node run that ended set while it ran (NODE-9)
@@ -178,7 +179,8 @@ class RecordingPerson:
         if reply is None:
             self._port.left.set()
             raise SessionWaits()
-        self._port.state["read"] += 1   # saved with the entry
+        if self._port.inbox:
+            self._port.state["read"] += 1   # saved with the entry
         self._port.add({"user": reply})
         return reply
 
@@ -210,11 +212,13 @@ class Session:
     """One session of the person's (design §3.3): its loop over their turns, run in one `_Run` of the harness for its
     length (TOOL-15), with its state saved through `store` as it changes."""
 
-    def __init__(self, harness: Harness, session_id: str, state: dict, store: SessionStore, person: Person):
+    def __init__(
+        self, harness: Harness, session_id: str, state: dict, store: SessionStore, person: Person, inbox: bool = False,
+    ):
         self._h, self.id, self.state = harness, session_id, state
         for key, value in (("read", 0), ("busy", False), ("user", "local")):   # a state saved before these were kept
             state.setdefault(key, value)
-        self.port = SessionPort(state, store, session_id, person)
+        self.port = SessionPort(state, store, session_id, person, inbox)
         self.dir = harness.runs / session_id
         self.port.run_dirs.add(self.dir)
         self._routed = 0

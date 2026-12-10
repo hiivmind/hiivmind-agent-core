@@ -141,10 +141,14 @@ def _typed(loop: asyncio.AbstractEventLoop, lines: asyncio.Queue) -> None:
 async def _terminal(sessions, session_id: str, after: int):
     """Put each line typed in the session's inbox while printing what it says, until the input ends or the session does;
     then every session in the process is told its person has gone, and rests (runtime design §3.3): the session's result,
-    or None when no task ran it in this process."""
+    or None when no task ran it in this process. What a session raised is raised."""
     shown, lines = _Shown(sessions, session_id, after), asyncio.Queue()
     threading.Thread(target=_typed, args=(asyncio.get_running_loop(), lines), daemon=True).start()
-    while shown.show() != "ended":
+    status = None
+    while (now := shown.show()) != "ended":
+        if now == "resting" and status != "resting":
+            await sessions.settle(session_id)   # raises what its task raised, if it did not rest of itself
+        status = now
         try:
             line = await asyncio.wait_for(lines.get(), 0.1)
         except TimeoutError:
@@ -179,9 +183,8 @@ async def _run(args: argparse.Namespace) -> int:
             print(f"session {session_id}", flush=True)
             after = 0
             if args.resume:
-                entries, status = sessions.read(session_id)
-                if status == "ended":
-                    raise agent_core.RunCannotStart(f"session {session_id} has ended")   # E9
+                entries, _ = sessions.read(session_id)   # refused: no session
+                sessions.open(session_id=session_id)   # refused: it has ended; keeps the settings given now (SET-13)
                 said = [n for n, entry in enumerate(entries) if "user" in entry]
                 after = said[-1] + 1 if said else 0   # what was said since the person last spoke
             else:

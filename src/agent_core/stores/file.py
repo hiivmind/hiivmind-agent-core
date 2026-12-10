@@ -38,17 +38,19 @@ class FileStore:
         return sorted(entry.name for entry in self._runs.iterdir() if (entry / "session.json").is_file())
 
     def append(self, session_id: str, text: str) -> int:
-        """The message's index, once it is on disk. A last line a crash cut off was never acknowledged: it is ended
-        first, so the message starts a line of its own, and reading skips it."""
+        """The message's index, once it is on disk. A last line with no newline was cut off by a crash and never
+        acknowledged, whether or not it parses: it is cut away first, so indices stay those that were acknowledged."""
         file = self._runs / session_id / "inbox.jsonl"
         file.parent.mkdir(parents=True, exist_ok=True)
         with open(file, "a+b") as inbox:
             fcntl.flock(inbox, fcntl.LOCK_EX)   # one writer at a time, across processes; released on close
             inbox.seek(0)
             content = inbox.read()
-            index = len(_messages(content))
-            ended = b"" if not content or content.endswith(b"\n") else b"\n"
-            inbox.write(ended + json.dumps({"text": text}).encode() + b"\n")
+            whole = content[: content.rfind(b"\n") + 1]
+            if len(whole) < len(content):
+                inbox.truncate(len(whole))
+            index = len(_messages(whole))
+            inbox.write(json.dumps({"text": text}).encode() + b"\n")
             inbox.flush()
             os.fsync(inbox.fileno())
         return index

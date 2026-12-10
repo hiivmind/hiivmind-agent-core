@@ -232,7 +232,7 @@ async def test_a_question_entry_names_its_node_number_and_inputs(session):   # r
     assert s.port.state["transcript"][:2] == [
         {"agent": "Which colour?", "question": {"node": "ask", "number": 1, "inputs": {}}}, {"user": "red"},
     ]
-    assert s.port.state["read"] == 1
+    assert s.port.state["read"] == 0   # a person of the caller's own: no inbox was read
 
 
 async def test_busy_is_cleared_when_the_session_rests_and_left_when_it_raises(session, tmp_path):   # runtime design §3.3
