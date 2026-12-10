@@ -455,6 +455,22 @@ class _Sessions:
             status = "listening" if tasks.listening(session_id) else "working"
         return list(state["transcript"][after:]), status
 
+    def recover(self) -> list[str]:
+        """Start a task for each session a process left busy or with unread messages, and not ended (runtime design §3.3,
+        Q1): each is resumed from its store, a node in flight from its checkpoint and a sequence from its journal. A
+        session another process holds is left to it (R1). The ids started."""
+        store, tasks, started = self._store(), self._tasks, []
+        for session_id in store.sessions():
+            state = store.load(session_id)
+            if state is None or state["status"] == "ended" or tasks.running(session_id):
+                continue
+            if not state.get("busy") and not store.messages(session_id, state.get("read", 0)):
+                continue
+            if store.claim(session_id):
+                tasks.start(session_id)
+                started.append(session_id)
+        return started
+
     async def settle(self, session_id: str | None = None) -> SessionResult | None:
         """Tell every session (or the one named) that its person has gone, and wait for each to rest or end: the named
         session's last result in this process."""

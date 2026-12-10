@@ -181,3 +181,72 @@ async def test_settle_lets_every_session_rest_without_waiting_out_the_idle_time(
     await until(lambda: status(h, first) == status(h, second) == "listening")
     assert await asyncio.wait_for(h.sessions.settle(), 5) is None
     assert status(h, first) == status(h, second) == "resting"
+
+
+# --- recovery when a process starts (runtime design §3.3, Q1) ------------------------------------------------------
+
+SESSION = "session-20261211T000000Z-0ec0e7"
+
+
+def saved(runs, **changes):
+    state = new_state()
+    state.update(changes)
+    FileStore(runs).save(SESSION, state)
+    return state
+
+
+async def test_a_busy_session_with_a_node_in_flight_is_carried_on(opened, tmp_path):   # E3
+    thread = f"{SESSION}/1"
+    saved(tmp_path / "runs", busy=True, transcript=[{"user": "record it"}], node=thread, started=1,
+          units={thread: {"node": "record", "inputs": {}, "backend": "scripted"}})
+    h = opened({"record": [EXIT_NOTE]})
+    assert h.sessions.recover() == [SESSION]
+    result = await h.sessions.settle(SESSION)
+    assert result.facts == {"note": "n"}
+    assert h.sessions.read(SESSION)[0][-1] == {"node": "record", "inputs": {}, "outcome": "done"}
+    assert FileStore(tmp_path / "runs").load(SESSION)["busy"] is False
+
+
+async def test_a_resting_session_with_an_unread_message_is_resumed(opened, tmp_path):   # RT-2
+    saved(tmp_path / "runs")
+    FileStore(tmp_path / "runs").append(SESSION, "record it")   # acknowledged, and the process stopped before it was read
+    h = opened({"@routing": [enter("record")], "record": [EXIT_NOTE]})
+    assert h.sessions.recover() == [SESSION]
+    await h.sessions.settle(SESSION)
+    assert said(h, SESSION) == ["record it"]
+
+
+HOLD = """
+import fcntl, sys
+f = open(sys.argv[1], "a")
+fcntl.flock(f, fcntl.LOCK_EX)
+print("held", flush=True)
+sys.stdin.read()
+"""
+
+
+async def test_a_session_claimed_by_another_process_is_left_alone(opened, tmp_path):   # Review Focus 1, R1
+    import subprocess
+
+    saved(tmp_path / "runs", busy=True, transcript=[{"user": "record it"}])
+    other = subprocess.Popen([sys.executable, "-c", HOLD, str(tmp_path / "runs" / SESSION / "claim.lock")],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert other.stdout.readline() == "held\n"
+        h = opened({})
+        assert h.sessions.recover() == []
+        with pytest.raises(RunCannotStart) as refused:
+            h.sessions.send(SESSION, "hello")
+        assert str(refused.value) == f"session {SESSION} is open in another process"
+        assert FileStore(tmp_path / "runs").messages(SESSION, 0) == []
+    finally:
+        other.stdin.close()
+        other.wait(timeout=10)
+
+
+async def test_an_ended_or_resting_session_is_not_recovered(opened, tmp_path):
+    saved(tmp_path / "runs", status="ended", busy=True)
+    FileStore(tmp_path / "runs").save("session-resting", new_state())
+    h = opened({})
+    assert h.sessions.recover() == []
+    assert status(h, SESSION) == "ended" and status(h, "session-resting") == "resting"

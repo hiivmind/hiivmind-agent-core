@@ -102,6 +102,7 @@ class Sessions(Protocol):
     def send(self, session_id: str, text: str) -> int: ...   # the message's index, once it is in the inbox
     def read(self, session_id: str, after: int = 0) -> tuple[list[dict], str]: ...   # entries; working|listening|resting|ended
     async def settle(self, session_id: str | None = None) -> SessionResult | None: ...
+    def recover(self) -> list[str]: ...   # the sessions a process left busy or with unread messages, their tasks started
 
 
 @runtime_checkable
