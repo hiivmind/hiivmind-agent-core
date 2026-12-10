@@ -251,3 +251,47 @@ def test_a_malformed_precondition_names_the_file_and_the_key(broken, entry, miss
     broken.frontmatter("plain", preconditions=f"[{entry}]")
     with pytest.raises(InstanceError, match=rf"nodes/plain\.md.*preconditions\.0.*'{missing}'"):
         load(broken.root)
+
+
+def _graph_sequence(broken, extra: str) -> None:
+    text = (broken.root / "topology.yaml").read_text()
+    broken("topology.yaml", text.replace("    inputs: {action: show}\n", "    inputs: {action: show}\n" + extra, 1))
+
+
+def test_a_sequence_declares_parameters_and_link_only(broken_sequences):        # SEQ-13, SEQ-15
+    _graph_sequence(broken_sequences, "    parameters: {name: the name}\n    link-only: true\n")
+    graph = load(broken_sequences.root).topology.sequences["graph"]
+    assert graph.parameters == {"name": "the name"} and graph.link_only is True
+
+
+def test_a_sequence_declares_no_parameters_and_is_not_link_only_by_default(sequences):
+    refresh = sequences.topology.sequences["refresh"]
+    assert refresh.parameters == {} and refresh.link_only is False
+
+
+def test_a_parameter_may_share_a_default_name(broken_sequences):                # SEQ-13: a parameter overrides a default
+    _graph_sequence(broken_sequences, "    parameters: {action: what to do}\n")
+    graph = load(broken_sequences.root).topology.sequences["graph"]
+    assert graph.inputs == {"action": "show"} and graph.parameters == {"action": "what to do"}
+
+
+def test_shows_names_a_string_output(broken_sequences):                         # SHOW-1, E6
+    path = broken_sequences.root / "nodes" / "graph.md"
+    path.write_text(path.read_text().replace("    type: string\n", "    type: object\n", 1))
+    broken_sequences.frontmatter("graph", shows="[result]")
+    with pytest.raises(InstanceError) as e:
+        load(broken_sequences.root)
+    assert str(e.value) == "nodes/graph.md: `shows` names `result`, which is not a string output"
+
+
+def test_shows_names_a_declared_output(broken_sequences):                       # SHOW-1, E7
+    broken_sequences.frontmatter("graph", shows="[reslut]")
+    with pytest.raises(InstanceError) as e:
+        load(broken_sequences.root)
+    assert str(e.value) == "nodes/graph.md: `shows` names `reslut`, which is not one of its outputs"
+
+
+def test_shows_loads(broken_sequences):                                         # SHOW-1
+    broken_sequences.frontmatter("graph", shows="[result]")
+    assert load(broken_sequences.root).nodes["graph"].shows == ("result",)
+    assert load(broken_sequences.root).nodes["scan"].shows == ()

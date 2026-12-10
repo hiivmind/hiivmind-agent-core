@@ -40,6 +40,7 @@ class NodeDef:
     preconditions: tuple[Check, ...]
     context: str
     body: str
+    shows: tuple[str, ...]            # the outputs told to the person when the node ends (SHOW-1, SHOW-2)
     # The checks of the outputs `exit` carries, built once here (JOB-7a, CD-11): with `done`, and with another outcome,
     # which may carry a `reason` and need not give every output.
     outputs_on_done: Draft202012Validator = field(compare=False, repr=False)
@@ -150,6 +151,12 @@ def _node(resources: ResourceSource, name: str, file: str) -> NodeDef:
         raise InstanceError(f"{file}: the frontmatter must be a mapping")
     _validate(front, "node", file)
     inputs, outputs = front.get("inputs") or {}, front.get("outputs") or {}
+    shows = tuple(front.get("shows") or ())
+    for output in shows:
+        if output not in outputs:
+            raise InstanceError(f"{file}: `shows` names `{output}`, which is not one of its outputs")
+        if (outputs[output] or {}).get("type") != "string":
+            raise InstanceError(f"{file}: `shows` names `{output}`, which is not a string output")
     return NodeDef(
         contract=NodeContract(name, tuple(inputs), tuple(outputs), tuple(front.get("exits") or ())),
         file=file,
@@ -160,6 +167,7 @@ def _node(resources: ResourceSource, name: str, file: str) -> NodeDef:
         preconditions=tuple(_check(c) for c in front.get("preconditions") or ()),
         context=front.get("context", "none"),
         body=body,
+        shows=shows,
         outputs_on_done=_outputs(outputs, done=True),
         outputs_otherwise=_outputs(outputs, done=False),
     )
@@ -210,6 +218,8 @@ def _sequences(raw: Mapping[str, dict], targets: _Targets) -> dict[str, Sequence
             description=seq["description"],
             start=targets.start(seq["start"]),
             inputs=seq.get("inputs") or {},
+            parameters=seq.get("parameters") or {},
+            link_only=seq.get("link-only", False),
             checks=tuple(_check(c) for c in seq.get("checks") or ()),
             transitions=targets.transitions(seq["transitions"]),
         )
