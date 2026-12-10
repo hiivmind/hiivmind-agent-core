@@ -155,7 +155,8 @@ def _node(resources: ResourceSource, name: str, file: str) -> NodeDef:
     for output in shows:
         if output not in outputs:
             raise InstanceError(f"{file}: `shows` names `{output}`, which is not one of its outputs")
-        if (outputs[output] or {}).get("type") != "string":
+        schema = outputs[output]   # a JSON Schema may also be `true`, `false` or left empty
+        if not isinstance(schema, dict) or schema.get("type") != "string":
             raise InstanceError(f"{file}: `shows` names `{output}`, which is not a string output")
     return NodeDef(
         contract=NodeContract(name, tuple(inputs), tuple(outputs), tuple(front.get("exits") or ())),

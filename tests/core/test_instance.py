@@ -294,3 +294,13 @@ def test_shows_loads(broken_sequences):                                         
     broken_sequences.frontmatter("graph", shows="[result]")
     assert load(broken_sequences.root).nodes["graph"].shows == ("result",)
     assert load(broken_sequences.root).nodes["scan"].shows == ()
+
+
+@pytest.mark.parametrize("schema", ["true", "null"])
+def test_shows_names_an_output_whose_schema_is_not_a_mapping(broken_sequences, schema):   # SHOW-1, E6
+    path = broken_sequences.root / "nodes" / "graph.md"
+    path.write_text(path.read_text().replace("  result:\n    type: string\n    description: result\n", f"  result: {schema}\n", 1))
+    broken_sequences.frontmatter("graph", shows="[result]")
+    with pytest.raises(InstanceError) as e:
+        load(broken_sequences.root)
+    assert str(e.value) == "nodes/graph.md: `shows` names `result`, which is not a string output"
