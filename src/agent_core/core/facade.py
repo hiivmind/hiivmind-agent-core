@@ -43,6 +43,7 @@ from agent_core.core.events import EventHub
 from agent_core.core.functions import FunctionTool, describe, import_declared
 from agent_core.core.instance import Instance, InstanceError, load_instance
 from agent_core.core.macro import Macro
+from agent_core.core.threads import in_thread
 from agent_core.core.policy import NodePolicy, QuietPolicy
 from agent_core.core.record import build, failure, masked, new_run_id, notes, now
 from agent_core.core.registry import BACKENDS, BackendNotInstalled, UnknownBackend, UnknownProvider
@@ -150,11 +151,12 @@ class _Run:
         await self.declared.servers.close()
 
     async def port(self, name: str, args: dict, state: dict) -> object:
-        """A declared tool, called with `state` as a function is given it. A tool that is not declared is a `ToolError`."""
+        """A declared tool, called with `state` as a function is given it. A tool that is not declared is a `ToolError`.
+        A function runs in a thread (RT-4)."""
         if name in self.declared.functions:
             tool = self.functions[name]
             given = {"settings": self.settings, "state": state}
-            return tool.fn(**args, **{n: given[n] for n in tool.filled})
+            return await in_thread(tool.fn, **args, **{n: given[n] for n in tool.filled})
         if name in self.declared.specs:
             return await self.declared.servers.call(name, args, state)
         raise ToolError(f"no tool `{name}`")

@@ -122,6 +122,30 @@ async def test_a_client_registers_a_tool_and_runs_a_node(toy, open_harness, brok
     assert (note.label, note.node, note.model_calls) == ("status#1", "status", 2) and note.tools[-1] == "client_tool"
 
 
+async def test_two_units_function_tools_run_at_once(toy, open_harness, broken_sequences):   # runtime design RT-4, backlog 36
+    import threading
+
+    both = threading.Barrier(2, timeout=5)
+    met = []
+
+    def meet() -> str:
+        """Wait for the other unit's call."""
+        try:
+            both.wait()
+            met.append(True)
+        except threading.BrokenBarrierError:   # the other call never came while this one held the thread
+            met.append(False)
+        return "met"
+
+    broken_sequences.frontmatter("status", **{"allowed-tools": "[meet]"})
+    toy({"status": [[("meet", {})], [("exit", {"outcome": "stale", "outputs": {"refresh_needed": True}})]]})
+    harness = open_harness(broken_sequences.root)
+    harness.tools.register(meet)
+    outcomes = await asyncio.gather(harness.nodes.run("status", {}), harness.nodes.run("status", {}))
+    assert [o.exit for o in outcomes] == ["stale", "stale"]
+    assert met == [True, True]
+
+
 async def test_open_connects_no_server_and_a_run_connects_those_the_instance_declares(toy, open_harness, tmp_path):
     backend = toy({"status": [[("tools__shell", {"command": "echo hi"})], [("exit", {"outcome": "done", "outputs": {"status_report": "ok"}})]]})
     harness = open_harness(FIXTURE, **spike())
