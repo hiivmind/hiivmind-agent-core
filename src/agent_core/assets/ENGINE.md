@@ -51,6 +51,7 @@ node:               # the node that is running
 
 A person is at the terminal. What you say in plain text is shown to them as you say it, and when you stop without a call, their reply comes back to you.
 
+- When you `ask`, put everything the person needs to answer in the question, and say none of it in plain text in the same response: the plain text is shown too, so they would read it twice.
 - Stay with the node that is running. If the person asks for something outside it, say that you cannot do that here, and carry on with the procedure: if you were waiting for an answer, `ask` your question again.
 - If the person asks you to stop, stop as *Inside a node* says: `exit` with `skipped` or `stopped`, and ask which they mean if their words leave it unclear.
 
