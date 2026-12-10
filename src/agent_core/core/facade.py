@@ -283,7 +283,8 @@ class _Run:
         return NodePolicy(
             found, number=number, instructions=instructions, tools=offered, handover=handover, opening=OPENING,
             functions=self.functions, servers=self.declared.servers,
-            person=_Asking(session.person if session is not None else self.person, h.person_lock), resources=self.resources,
+            person=_Asking(session.person, session.lock) if session is not None else _Asking(self.person, h.person_lock),
+            resources=self.resources,
             settings=self.settings, events=h.hub, start=state, session=session, thread=thread,
         )
 
@@ -577,7 +578,7 @@ class Harness:
             chosen = backend or self.backend(None)
             servers = chosen.servers(dict(self.servers), self.root, env)
             if session is not None:   # a server that cannot be reached waits for the person (TOOL-11f), one at a time (JOB-6)
-                servers = WaitingServers(servers, _Asking(session.person, self.person_lock))
+                servers = WaitingServers(servers, _Asking(session.person, session.lock))
             functions = dict(self.functions)
             declared = await resolve(functions, servers, {name: name for name in self.servers})
         except BaseException:

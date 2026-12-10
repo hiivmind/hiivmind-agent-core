@@ -273,3 +273,68 @@ async def test_a_resumed_unit_tells_its_shown_output_and_its_reason_once(harness
         {"agent": "n"}, {"agent": "`record` ended `failed`: no source"},
         {"node": "record", "inputs": {}, "outcome": "failed", "reason": "no source"},
     ]
+
+
+# --- deliveries replayed after a crash (runtime design §3.3, backlog 52 phase 2) -------------------------------------
+
+
+def stored(tmp_path):
+    from agent_core.stores.file import FileStore
+
+    return FileStore(tmp_path / "runs").load(SESSION)
+
+
+@pytest.mark.feature("F6")
+async def test_an_answer_taken_before_a_crash_is_given_to_the_same_question_again(harness, backend_name, tmp_path):   # Review Focus 2
+    from agent_core.core.session import new_state
+    from agent_core.stores.file import FileStore
+
+    state = new_state()   # the answer was taken and saved, and the process died before the unit went on
+    thread = f"{SESSION}/1"
+    question = {"agent": "Which colour?", "question": {"node": "ask", "number": 1, "inputs": {}}}
+    state["transcript"], state["read"] = [{"user": "ask me"}, question, {"user": "red"}], 1
+    state["units"] = {thread: {"node": "ask", "inputs": {}, "backend": backend_name, "pending": "Which colour?"}}
+    state["node"], state["started"] = thread, 1
+    FileStore(tmp_path / "runs").save(SESSION, state)
+    person = ScriptedPerson([None])
+    resumed = await harness({"ask": ASK}, person=person).sessions.resume(SESSION)
+    assert person.asked == [] and resumed.facts == {"colour": "red"}
+    after = stored(tmp_path)
+    assert [e for e in after["transcript"] if "user" in e] == [{"user": "ask me"}, {"user": "red"}] and after["read"] == 1
+
+
+MENU = "menu:\n  - {label: Record, node: record}\n  - {label: Ask, node: ask}\n"
+MENU_TEXT = "What would you like to do?\n1. Record\n2. Ask"
+
+
+@pytest.mark.feature("F6")
+async def test_a_menu_choice_taken_before_a_crash_is_dispatched_again(harness, copied, tmp_path):   # Review Focus 2
+    from agent_core.core.session import new_state
+    from agent_core.stores.file import FileStore
+
+    topology = copied / "topology.yaml"
+    topology.write_text(topology.read_text() + MENU)
+    state = new_state()   # the choice was taken and saved, and the process died before it was entered
+    state["menu_waiting"], state["transcript"], state["read"] = True, [{"agent": MENU_TEXT}, {"user": "1"}], 1
+    FileStore(tmp_path / "runs").save(SESSION, state)
+    person = ScriptedPerson([None])
+    resumed = await harness({"record": RECORD}, instance=copied, person=person).sessions.resume(SESSION)
+    assert resumed.facts == {"note": "n"}
+    assert stored(tmp_path)["transcript"][:3] == [{"agent": MENU_TEXT}, {"user": "1"}, {"node": "record", "inputs": {}, "outcome": "done"}]
+    assert person.seen == [("told", MENU_TEXT), ("told", MENU_TEXT), ("heard", None)]   # told again, then heard after `record`
+
+
+@pytest.mark.feature("F6")
+async def test_a_session_saved_before_phase_2_resumes(harness, tmp_path):   # Review Focus 5
+    from agent_core.stores.file import FileStore
+
+    saved(tmp_path, {}, "look up alpha")
+    state = stored(tmp_path)
+    for key in ("read", "busy", "user"):
+        state.pop(key, None)
+    FileStore(tmp_path / "runs").save(SESSION, state)
+    scripts = {"@routing": [[["enter", {"node": "lookup", "inputs": {"name": "alpha"}}]]], "lookup": LOOKUP}
+    resumed = await harness(scripts, person=ScriptedPerson([None])).sessions.resume(SESSION)
+    assert resumed.facts == {"revision": "r1"}
+    after = stored(tmp_path)
+    assert (after["read"], after["busy"], after["user"]) == (0, False, "local")
