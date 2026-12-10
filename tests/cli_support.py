@@ -20,6 +20,7 @@ sequences:
       plain: {done: end, failed: end}
   ask_one:
     description: Ask the person a colour.
+    parameters: {who: whose colour}
     start: asker
     transitions:
       asker: {done: end, failed: end}

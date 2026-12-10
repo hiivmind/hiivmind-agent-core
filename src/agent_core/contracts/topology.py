@@ -69,6 +69,8 @@ class SequenceDef:
     inputs: dict
     checks: tuple[Check, ...]
     transitions: Mapping[str, Mapping[str, Target]]
+    parameters: Mapping[str, str] = field(default_factory=dict)   # what an entry may give, by name (SEQ-13)
+    link_only: bool = False           # reached only by a link: never an entry (SEQ-15)
 
 
 @dataclass(frozen=True)

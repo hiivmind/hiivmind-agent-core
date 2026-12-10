@@ -198,6 +198,11 @@ class NodePolicy:
                 ending["outcome"], ending["outputs"], reason=ending.get("reason"), detail=ending.get("detail") or {}
             )
         self._events.emit(NodeEnded(self.label, self.node, result.exit, result.reason))
+        if ending is not None and self.definition.shows:   # SHOW-2: by code, one message, before the node's entry
+            produced = {**state["outputs"], **result.outputs}   # what it recorded, and what its exit gave, the exit winning
+            shown = [str(produced[name]) for name in self.definition.shows if name in produced]
+            if shown:
+                await self._person.tell("\n\n".join(shown))
         if self._session is not None:   # what it recorded while it ran, never an output its exit was refused (NODE-9)
             contract = self.definition.contract
             await self._session.node_ended(

@@ -31,3 +31,26 @@ class ScriptedPerson:
         reply = self._next()
         self.seen.append(("heard", reply))
         return reply
+
+
+LINKED = """sequences:
+  lookups:
+    description: Look a name up, then record it.
+    parameters: {name: the name to look up}
+    start: lookup
+    transitions:
+      lookup: {done: {link: lookups-rest}, failed: end}
+  lookups-rest:
+    description: Record what was found.
+    link-only: true
+    start: record
+    transitions:
+      record: {done: end, failed: end}
+"""
+
+
+def linked(copied, menu: str = ""):
+    """The copied instance with `lookups`, which takes `name` and links to the link-only `lookups-rest`; `menu` appended."""
+    topology = copied / "topology.yaml"
+    topology.write_text(topology.read_text().replace("sequences:\n", LINKED, 1) + menu)
+    return copied

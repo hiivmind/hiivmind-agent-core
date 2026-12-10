@@ -21,7 +21,7 @@ def test_the_tables_name_the_backends_and_the_providers_of_v0():
         "walk": {"topology": "agent_core.helpers.walk"},
         "context": {"none": "agent_core.context.none", "all": "agent_core.context.all", "summary": "agent_core.context.summary"},
         "resources": {"folder": "agent_core.resources.folder"},
-        "person": {"terminal": "agent_core.person.terminal", "nobody": "agent_core.person.nobody"},
+        "person": {"terminal": "agent_core.person.terminal", "nobody": "agent_core.person.nobody", "printer": "agent_core.person.printer"},
         "journal": {"none": "agent_core.journals.none", "dbos": "agent_core.journals.dbos"},
         "store": {"file": "agent_core.stores.file"},
     }
@@ -84,7 +84,7 @@ def test_a_backend_the_caller_holds_is_found_before_the_registry_and_listed():
 def test_unknown_provider_lists_the_known_ones():
     with pytest.raises(UnknownProvider) as e:
         provider("person", "termnal")
-    assert str(e.value) == "no person `termnal`; persons are: nobody, terminal"
+    assert str(e.value) == "no person `termnal`; persons are: nobody, printer, terminal"
 
 
 def test_a_provider_module_registers_itself_on_first_use(tmp_path, monkeypatch):
@@ -108,4 +108,4 @@ def test_a_provider_the_caller_holds_hides_the_registered_one_of_its_name():
     assert provider("person", "nobody", {"nobody": Other}) is Other
     with pytest.raises(UnknownProvider) as e:
         provider("person", "nope", {"mine": Mine})
-    assert str(e.value) == "no person `nope`; persons are: mine, nobody, terminal"
+    assert str(e.value) == "no person `nope`; persons are: mine, nobody, printer, terminal"

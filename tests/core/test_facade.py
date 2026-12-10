@@ -29,6 +29,7 @@ ASK_ALL = """
 sequences:
   ask_all:
     description: Ask a colour for each source.
+    parameters: {names: the sources}
     start: {fan_out: asker, over: names, as: who, into: colours, max_concurrency: 2}
     transitions:
       asker: {done: end, failed: end}
@@ -484,7 +485,7 @@ async def test_a_person_is_a_person_or_a_name_the_registry_knows_checked_when_th
     by_object = open_harness(FIXTURE, **spike(person=person))
     assert (await by_object.nodes.run("asker", {"who": "polars"})).exit == "done"
     assert person.asked == [Question("Which colour?", "asker", 1, {"who": "polars"})]
-    with pytest.raises(RunCannotStart, match="no person `ghost`; persons are: nobody, terminal"):
+    with pytest.raises(RunCannotStart, match="no person `ghost`; persons are: nobody, printer, terminal"):
         open_harness(FIXTURE, **spike(person="ghost"))
 
 

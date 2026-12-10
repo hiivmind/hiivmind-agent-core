@@ -7,6 +7,7 @@ from agent_core.contracts.resources import ResourceSource
 from agent_core.contracts.values import ToolSpec
 from agent_core.core.instance import Instance, NodeDef
 from agent_core.core.policy import VERBS, Verb, joined, verb_spec
+from agent_core.core.routing import offered
 from agent_core.core.templates import render
 
 INSIDE_A_NODE = "## Inside a node"
@@ -101,8 +102,8 @@ def make_routing_brief(
     instance: Instance, guide: str | None
 ) -> tuple[str, tuple[ToolSpec, ...], tuple[tuple[str, int], ...]]:
     """The brief of a session's routing run (SCOPE-6): the engine's rules and its *Routing* section, the instance's routing
-    guide where it has one (ENG-8), and the nodes, each with its description and its inputs (NODE-8b), and the
-    sequences. Its one tool is `enter`."""
+    guide where it has one (ENG-8), the nodes, each with its description and its inputs (NODE-8b), and the sequences a
+    session offers, each with its description and its parameters (SEQ-14, SEQ-15). Its one tool is `enter`."""
     enter = next(v for v in VERBS if v.name == "enter")
     engine = _engine((enter,))
     topology = instance.topology
@@ -110,7 +111,11 @@ def make_routing_brief(
         f"- `{name}`: {node.description} Inputs: {', '.join(node.contract.inputs) or 'none'}"
         for name, node in instance.nodes.items()
     )
-    sequences = "\n".join(f"- `{name}`: {sequence.description}" for name, sequence in topology.sequences.items())
+    sequences = "\n".join(
+        f"- `{name}`: {topology.sequences[name].description} Parameters: "
+        + (", ".join(f"`{p}` ({about})" for p, about in topology.sequences[name].parameters.items()) or "none")
+        for name in offered(topology)
+    )
     parts = (
         ("engine: rules", engine.split(INSIDE_A_NODE, 1)[0].strip()),
         ("engine: routing", _section(engine, ROUTING)),

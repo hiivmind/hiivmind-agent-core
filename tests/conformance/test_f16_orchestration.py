@@ -8,7 +8,9 @@ ends it.
 import asyncio
 
 import pytest
+from session_support import linked
 
+from agent_core.contracts.errors import RunCannotStart
 from agent_core.contracts.events import ModelRequested, NodeEnded, NodeStarted, ToolReturned
 
 LOOKUP = [[["lookup_revision", {}]], [["exit", {"outcome": "done", "outputs": {}}]]]
@@ -254,3 +256,17 @@ async def test_a_base_exception_in_one_fan_out_item_stops_the_others_and_is_rais
     await asyncio.sleep(0.3)
     assert len(h.events.record()) == seen
     assert person.asked == 1 or person.cancelled   # the other item was stopped before it was asked, or while it was
+
+
+@pytest.mark.feature("F16")
+async def test_a_sequence_given_an_input_it_does_not_declare_does_not_start(harness):   # SEQ-14, E5
+    with pytest.raises(RunCannotStart) as refused:
+        await harness(SCRIPTS).sequences.run("singles", {"name": "alpha", "form": "x"})
+    assert str(refused.value) == "sequence `singles` takes no input `form`; it takes: name"
+
+
+@pytest.mark.feature("F16")
+async def test_a_link_carries_facts_its_target_does_not_declare(harness, copied):   # SEQ-14: carried facts are not checked
+    result = await harness({"lookup": LOOKUP, "record": [[["exit", {"outcome": "done", "outputs": {"note": "n"}}]]]},
+                          instance=linked(copied)).sequences.run("lookups", {"name": "alpha"})
+    assert result.end == "done" and result.facts["revision"] == "r1"

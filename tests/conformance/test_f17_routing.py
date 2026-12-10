@@ -2,7 +2,7 @@
 to the core's routing run, whose one tool is `enter` (GW-4a to GW-8, SCOPE-6, NODE-8a, NODE-8b, NODE-13; E1, E2, E4)."""
 
 import pytest
-from session_support import ScriptedPerson
+from session_support import ScriptedPerson, linked
 
 from agent_core.contracts.errors import RunCannotStart
 from agent_core.contracts.events import ModelRequested, NodeStarted, ToolReturned
@@ -160,3 +160,65 @@ async def test_a_command_line_name_shared_with_a_node_starts_the_sequence(harnes
     assert {"node": "lookup", "inputs": {"name": "alpha"}, "outcome": "done"} in entries
     assert {"sequence": "lookup", "inputs": {}, "end": "done"} in entries
     assert result.facts == {"revision": "r1"}
+
+
+
+@pytest.mark.feature("F17")
+async def test_enter_refuses_a_link_only_sequence(harness, copied):   # SEQ-15, E4
+    h = harness({"@routing": [[["enter", {"node": "lookups-rest"}]], "I cannot."]}, instance=linked(copied),
+                person=ScriptedPerson(["record it", None]))
+    await h.sessions.start()
+    assert returned(h, "enter") == ["`lookups-rest` is reached only from `lookups`; enter that"]
+    assert [n for n in started(h) if n != "@routing"] == []
+
+
+@pytest.mark.feature("F17")
+async def test_enter_refuses_an_undeclared_sequence_input(harness, copied):   # SEQ-14, E5
+    h = harness({"@routing": [[["enter", {"node": "lookups", "inputs": {"form": "alpha"}}]], "I cannot."]},
+                instance=linked(copied), person=ScriptedPerson(["look up alpha", None]))
+    await h.sessions.start()
+    assert returned(h, "enter") == ["sequence `lookups` takes no input `form`; it takes: name"]
+
+
+@pytest.mark.feature("F17")
+async def test_enter_with_declared_parameters_starts_the_sequence_with_them(harness, copied, tmp_path):   # SEQ-13, SEQ-14
+    from agent_core.stores.file import FileStore
+
+    h = harness({"@routing": [[["enter", {"node": "lookups", "inputs": {"name": "alpha"}}]]], "lookup": LOOKUP, "record": RECORD},
+                instance=linked(copied), person=ScriptedPerson(["look up alpha", None]))
+    result = await h.sessions.start()
+    entries = FileStore(tmp_path / "runs").load(result.session_id)["transcript"]
+    assert {"sequence": "lookups", "inputs": {"name": "alpha"}, "end": "done"} in entries
+    assert [n for n in started(h) if n != "@routing"] == ["lookup", "record"]   # the link carried on into the link-only one
+
+
+@pytest.mark.feature("F17")
+async def test_a_menu_item_naming_a_link_only_sequence_stops_the_session(harness, copied):   # SEQ-15, E8, SS-12
+    instance = linked(copied, "menu:\n  - {label: Rest, node: lookups-rest}\n")
+    with pytest.raises(RunCannotStart) as refused:
+        await harness({}, instance=instance, person=ScriptedPerson()).sessions.start()
+    assert str(refused.value) == "topology.yaml: the menu item `Rest` names `lookups-rest`, which is link-only"
+    result = await harness({"record": RECORD}, instance=instance).sequences.run("lookups-rest")   # a job may run it
+    assert result.end == "done"
+
+
+@pytest.mark.feature("F17")
+async def test_a_menu_item_enters_a_sequence_with_no_inputs(harness, copied, tmp_path):   # Review Focus 1
+    from agent_core.stores.file import FileStore
+
+    h = harness({"lookup": LOOKUP, "record": RECORD}, instance=linked(copied, "menu:\n  - {label: Look, node: lookups}\n"),
+                person=ScriptedPerson(["1", None]))
+    result = await h.sessions.start()
+    entries = FileStore(tmp_path / "runs").load(result.session_id)["transcript"]
+    assert [e["inputs"] for e in entries if e.get("sequence") == "lookups"] == [{}]   # entered, not refused
+
+
+@pytest.mark.feature("F17")
+async def test_a_node_named_like_a_link_only_sequence_is_entered_by_that_name(harness, copied):   # SEQ-12, SEQ-15
+    topology = copied / "topology.yaml"
+    shared = "sequences:\n  record:\n    description: Record twice.\n    link-only: true\n    start: record\n    transitions:\n      record: {done: end, failed: end}\n"
+    topology.write_text(topology.read_text().replace("sequences:\n", shared, 1))
+    h = harness({"@routing": [[["enter", {"node": "record"}]]], "record": RECORD}, instance=copied,
+                person=ScriptedPerson(["record", None]))
+    await h.sessions.start()
+    assert returned(h, "enter") == ["entered the node `record`"]

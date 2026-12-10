@@ -48,6 +48,7 @@ fragments:
 sequences:
   tallies:
     description: Count each name with the tally fragment, two at a time.
+    parameters: {names: the names to count}
     start: tally
     transitions:
       tally: {done: end, failed: end}
@@ -58,22 +59,28 @@ sequences:
       roster: {done: end, failed: end}
   tolerates:
     description: Run the tolerant fragment on a name.
+    parameters: {name: the name}
     start: tolerant
     transitions:
       tolerant: {done: end, failed: end}
   lookup_then_count:
     description: Look a name up, then count what was found.
+    parameters: {name: the name to look up}
     start: lookup
     transitions:
       lookup: {done: {node: count, inputs: {revisions: revision}}, failed: end}
       count: {done: end, failed: end}
   pairs:
     description: Run the pair fragment on the names.
+    parameters:
+      names: the names
+      colour: a colour, which reaches no node
     start: pair
     transitions:
       pair: {done: end, failed: end}
   singles:
     description: Run the single fragment on a name.
+    parameters: {name: the name}
     start: single
     transitions:
       single: {done: end, failed: end}

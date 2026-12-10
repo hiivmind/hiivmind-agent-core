@@ -1,8 +1,9 @@
 """The routing run of a session (SCOPE-6, ORC-7): a unit whose one tool is `enter`, built and run by the core.
 
-Its response rules are a node run's (`review_calls`, P22). `enter` names a node or a sequence, the sequence first (SEQ-12);
-a node's inputs are checked (NODE-8a) and its declared checks made with the session facts (NODE-13), and a refusal is the
-call's result. When they pass, the run ends `entered`, and the session starts what it named with what the checks wrote.
+Its response rules are a node run's (`review_calls`, P22). `enter` names a node or a sequence, the sequence first (SEQ-12)
+unless it is link-only (SEQ-15); a sequence's inputs are checked against its parameters (SEQ-14), a node's against its
+inputs (NODE-8a), and a node's declared checks made with the session facts (NODE-13); a refusal is the call's result.
+When they pass, the run ends `entered`, and the session starts what it named with what the checks wrote.
 """
 
 import copy
@@ -13,10 +14,10 @@ from pydantic import ValidationError
 from agent_core.contracts.events import EventSink, NodeEnded
 from agent_core.contracts.person import Person
 from agent_core.contracts.policy import CallResult, Ending, NodeState, Review, StateUpdate
-from agent_core.contracts.topology import Topology
+from agent_core.contracts.topology import Link, SequenceDef, Topology
 from agent_core.contracts.unit import UnitResult
 from agent_core.contracts.values import FAILED, HarnessReason, Message, ModelResponse, ToolCall, ToolSpec
-from agent_core.core.checks import CheckError, unknown_inputs
+from agent_core.core.checks import CheckError, undeclared_inputs, unknown_inputs
 from agent_core.core.policy import EnterArgs, argument_errors, review_calls
 from agent_core.core.templates import TemplateError
 
@@ -24,11 +25,34 @@ ROUTING = "@routing"
 ENTERED = "entered"
 
 
+def offered(topology: Topology) -> list[str]:
+    """The sequences a session offers: every one that is not link-only (SEQ-15)."""
+    return [name for name, sequence in topology.sequences.items() if not sequence.link_only]
+
+
+def entered_sequence(topology: Topology, name: str) -> SequenceDef | None:
+    """The sequence a session's `name` enters: the sequence before the node of its name (SEQ-12), unless it is link-only
+    and a node has its name (SEQ-15)."""
+    sequence = topology.sequences.get(name)
+    return None if sequence is None or (sequence.link_only and name in topology.nodes) else sequence
+
+
+def link_only(topology: Topology, name: str) -> str:
+    """The refusal of a link-only sequence (SEQ-15, E4), naming the sequences that link to it."""
+    linking = [
+        f"`{sequence.name}`" for sequence in topology.sequences.values()
+        if any(target == Link(name) for row in sequence.transitions.values() for target in row.values())
+    ]
+    if not linking:
+        return f"`{name}` is reached only by a link, and no sequence links to it"
+    return f"`{name}` is reached only from {' or '.join(linking)}; enter that"
+
+
 def unknown_name(topology: Topology, name: str) -> str:
     """The refusal of a name that is neither a node nor a sequence (E4, GW-4c)."""
     return (
         f"no node or sequence `{name}`; the nodes are: {', '.join(topology.nodes) or 'none'}; "
-        f"the sequences are: {', '.join(topology.sequences) or 'none'}"
+        f"the sequences are: {', '.join(offered(topology)) or 'none'}"
     )
 
 
@@ -75,7 +99,10 @@ class RoutingPolicy:
         except ValidationError as e:
             return CallResult(argument_errors(call.name, e), error=True)
         name, inputs = args["node"], args["inputs"]
-        if name in self._topology.sequences:   # SEQ-12: the sequence before the node of the same name
+        if (sequence := entered_sequence(self._topology, name)) is not None:   # SEQ-12, SEQ-15
+            refusal = link_only(self._topology, name) if sequence.link_only else undeclared_inputs(sequence, inputs)
+            if refusal is not None:   # SEQ-14, SEQ-15: refused, and the run goes on
+                return CallResult(refusal, error=True)
             return self._entered("sequence", name, inputs, {})
         if name not in self._topology.nodes:
             return CallResult(unknown_name(self._topology, name), error=True)

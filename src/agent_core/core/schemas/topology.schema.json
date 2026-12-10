@@ -96,6 +96,15 @@
         "inputs": {
           "type": "object"
         },
+        "parameters": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "link-only": {
+          "type": "boolean"
+        },
         "checks": {
           "type": "array",
           "items": {

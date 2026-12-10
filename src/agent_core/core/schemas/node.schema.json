@@ -48,6 +48,12 @@
         "summary",
         "all"
       ]
+    },
+    "shows": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     }
   }
 }

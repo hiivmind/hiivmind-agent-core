@@ -207,6 +207,7 @@ sequences:
       second: {done: end, failed: end}
   fan:
     description: Fetch a page for each name, at once.
+    parameters: {urls: the pages}
     start: {fan_out: fetcher, over: urls, as: url, into: pages, max_concurrency: 3}
     transitions:
       fetcher: {done: end, failed: end}
