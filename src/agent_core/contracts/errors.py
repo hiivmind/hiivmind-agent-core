@@ -43,3 +43,14 @@ class SessionWaits(BaseException):
     """The person has gone: `hear` or `ask` gave None in a session. A `BaseException`, as `KeyboardInterrupt` is, so that
     nothing that catches `Exception` records it: the run that asked stops unrecorded, and the session saves and waits
     (SS-5). A backend lets it out of `run_node` and `run_fragment` as it was raised (SS-6)."""
+
+
+class SessionStopped(BaseException):
+    """A provider's failure stopped the session's own work (PF-2): a `ProviderRefused` or `ProviderUnavailable` from a
+    routing run, a top-level node, or a step or fan-out item of the session's walk. A `BaseException`, as `SessionWaits`
+    is, so that the walk and the journal record no end for it and the unit keeps its checkpoint; the session tells the
+    person and waits for their go-ahead. Made by the core above the backend; no backend sees it."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason

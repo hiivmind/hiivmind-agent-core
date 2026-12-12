@@ -107,7 +107,7 @@ With `account`, the client is the subscription route's: the Responses API, strea
 | nobody is signed in, the plan permission was not given, or OpenAI refused the sign-in for good | the node fails with the sign-in package's message, naming the account and `mountainash-auth-openai sign-in --application hiivmind-agent-core`; it is not run again |
 | `account` with `MODEL=anthropic:…` | the node fails: `the provider anthropic has no signed-in account; set AGENT_CORE_LANGGRAPH_CREDENTIAL=env to use its key.` |
 | `account` without `mountainash-auth-openai` installed | the run does not start: ``CREDENTIAL=account needs mountainash-auth-openai: install agent-core with the extra `openai`.`` |
-| the plan's usage is spent, or ChatGPT does not authorize the request | the node fails with the reason (`ChatGPT plan usage is limited. Review https://chatgpt.com/settings/usage before resuming.`); a fan-out does not run that item again |
+| the plan's usage is spent, or ChatGPT does not authorize the request | in a job, the node fails with the reason (`ChatGPT plan usage is limited. Review https://chatgpt.com/settings/usage before resuming.`) and a fan-out does not run that item again; in a session, the person is told the reason and the session waits for their next message, which tries again |
 | a refresh fails for now, or a rate limit with no usage code | retried, as any refusal that passes |
 
 The `openai` extra takes `mountainash-auth-openai` and `mountainash-auth-client` by git revision; a project that depends on agent-core with that extra repeats them as `agent-core` does (`[tool.uv.sources]` for `mountainash-auth-openai`, `[tool.uv] override-dependencies` for its two siblings).
@@ -180,9 +180,11 @@ agent-core run instance.yaml --resume session-20261125T102000Z-d4e5f6
 - **In a node.** What the model says is shown as it says it, and when it stops without a call the person's reply goes back to it. A node is not offered `enter`: a request outside it is declined, and its question asked again. Its `context` line (`none`, `all` or `summary`) says what it is handed of the conversation so far.
 - **Leaving and resuming.** End of input (Ctrl-D) at any prompt saves the session and prints how to resume it. A stopped process (Ctrl-C, a kill) loses nothing either, since each change is saved as it is made. A session is kept in `<runs>/<session id>/`: `session.json`, the node runs' checkpoints, and `record.json`, the record of the last process's part. On resume a question that was waiting is asked again; on LangGraph the node carries on from its checkpoint, on the scripted backend it runs again from its start. A session that ended is not resumed.
 - **A tool server that cannot be reached** is told to the person, and their reply makes the call again.
+- **A provider's refusal**, or a provider still down after the backend's retries, stops the work where it is: the person is told why, then `Send a message to try again.` Their next message only tries again: it is not routed, and the work carries on from the step that failed (a stopped routing run routes the same turn again). Ending input there saves the session, with its record. Inside a fragment, an item the provider refuses fails, as in a job.
+- **An error the session raises** is told to the person. The process that hit it exits `1`, and the next process to start carries the session on once. If that recovery raises too, the session waits for a message instead of being carried on at every start.
 - **Improvisation** (diversions to a temporary node) is not built yet: a topology that turns it on is refused when a session starts.
 
-The exit code is `0` when the session ended or is saved and waiting, `1` when it raised or its record could not be written, and `2` when it could not start.
+The exit code is `0` when the session ended or is saved and waiting (after a provider's refusal too), `1` when it raised another error or its record could not be written, and `2` when it could not start.
 
 ## Tests
 

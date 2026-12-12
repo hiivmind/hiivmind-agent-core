@@ -475,3 +475,67 @@ def test_resume_keeps_the_settings_it_was_given(session):                       
     assert resumed.returncode == 0, resumed.stdout + resumed.stderr
     kept = json.loads((session.instance.parent / "runs" / session_id / "settings.json").read_text())
     assert kept["params"] == {"SCRIPTS": str(session.scripts)}
+
+
+# --- a provider's failure (backlog 54) ---------------------------------------------------------------------------------
+
+SCRIPT_MODEL = (
+    f"import sys; sys.path.insert(0, {str(REPO / 'tests' / 'conformance')!r}); import script_model  # noqa: F401\n"
+    "from agent_core.cli import main\nsys.exit(main(sys.argv[1:]))\n"
+)
+REFUSED = "the provider refused: scripted refusal that will not pass"
+
+
+@pytest.fixture
+def langgraph_cli(tmp_path):
+    """`langgraph_cli(command, *args, scripts, stdin="")` runs `agent-core <command>` on a copy of the conformance instance,
+    in a process of its own that has the script model registered, on LangGraph with the backend's retries off. The
+    scripts' directory is `langgraph_cli.scripts`, the instance's file `langgraph_cli.instance`."""
+    import shutil
+
+    root = tmp_path / "instance"
+    shutil.copytree(CONFORMANCE, root, ignore=shutil.ignore_patterns("__pycache__", "runs"))
+    directory, empty = tmp_path / "scripts", tmp_path / "no-scripts"
+    directory.mkdir()
+    empty.mkdir()
+    environment = {
+        **os.environ, "AGENT_CORE_LANGGRAPH_MODEL": f"script:{directory}", "AGENT_CORE_LANGGRAPH_MAX_RETRIES": "0",
+        "AGENT_CORE_SCRIPTED_SCRIPTS": str(empty), "AGENT_CORE_RUN_DIR": str(tmp_path),
+    }
+
+    def run(command, *args, scripts=None, stdin=""):
+        for node, steps in (scripts or {}).items():
+            (directory / f"{node}.json").write_text(json.dumps(steps))
+        line = [sys.executable, "-c", SCRIPT_MODEL, command, str(root / "instance.yaml"), *args, "--backend", "langgraph"]
+        return subprocess.run(line, input=stdin, capture_output=True, text=True, cwd=REPO, env=environment, timeout=300)
+
+    run.instance, run.scripts = root / "instance.yaml", directory
+    return run
+
+
+def test_a_refused_session_exits_zero_with_its_record_and_no_traceback(langgraph_cli):           # E1, PF-5
+    routing = [{"raise": "will not pass", "once": True}, [["enter", {"node": "record", "inputs": {}}]]]
+    scripts = {"@routing": routing, "record": [[["exit", {"outcome": "done", "outputs": {"note": "n"}}]]]}
+    done = langgraph_cli("run", scripts=scripts, stdin="record it\n")
+    assert done.returncode == 0 and "Traceback" not in done.stderr, done.stdout + done.stderr
+    lines = done.stdout.splitlines()
+    assert REFUSED in lines and "Send a message to try again." in lines
+    assert "saved; resume with:" in done.stdout
+    session_id = _id(done)
+    record = json.loads((langgraph_cli.instance.parent / "runs" / session_id / "record.json").read_text())
+    assert {"node": "@routing", "error": f"ProviderRefused: {REFUSED}"} in record["failures"]
+    resumed = langgraph_cli("run", "--resume", session_id, stdin="go\n")
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    record = json.loads((langgraph_cli.instance.parent / "runs" / session_id / "record.json").read_text())
+    assert record["facts"] == {"note": "n"}
+
+
+def test_a_job_whose_step_is_refused_fails_with_the_reason_and_is_not_retried(langgraph_cli, tmp_path):   # E5, MOD-4, MOD-5
+    scripts = {"lookup": [[["lookup_revision", {}]], [["exit", {"outcome": "done", "outputs": {}}]]], "count": [{"raise": "will not pass"}]}
+    run_dir = tmp_path / "job"
+    done = langgraph_cli("job", "lookup_then_count", "--input", "name=alpha", "--run-dir", str(run_dir), scripts=scripts)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert done.stdout.splitlines()[-1].startswith("error: sequence `lookup_then_count` ended failed:")
+    record = json.loads((run_dir / "record.json").read_text())
+    assert record["summary"] == f"ProviderRefused: {REFUSED}"
+    assert sum(int(f.read_text()) for f in langgraph_cli.scripts.glob("count.*.progress.json")) == 1

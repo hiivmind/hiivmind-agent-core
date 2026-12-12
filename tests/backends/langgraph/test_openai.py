@@ -17,6 +17,12 @@ def status_error(cls, status, code=None):
     return cls("said no", response=httpx.Response(status, request=REQUEST), body=body)
 
 
+def stream_error(code):
+    """A refusal in a stream that began with HTTP 200: the SDK raises the bare `APIError`, with no status (backlog 54)."""
+    body = {"message": "said no", "type": "invalid_request_error", "param": None, "code": code}
+    return openai.APIError("said no", request=REQUEST, body=body)
+
+
 ENV = LangGraphSettings(MODEL="openai:gpt-6-luna", CREDENTIAL="env", OPENAI_API_KEY="not-used")   # named: the shell may export the setting
 ACCOUNT = LangGraphSettings(MODEL="openai:gpt-6-luna", CREDENTIAL="account")
 
@@ -55,10 +61,13 @@ def account_cases():
         (ValueError("subscription_sharing_usage_limit_exceeded: limit reached"), "will not pass", reason(Refusal.USAGE_LIMIT)),   # a stream `error` event
         (ValueError("something else went wrong"), "other", None),
         (status_error(openai.RateLimitError, 429), "passes", None),                                     # E8, CRED-21
+        (stream_error("subscription_sharing_usage_limit_exceeded"), "will not pass", reason(Refusal.USAGE_LIMIT)),   # PF-1
+        (stream_error("something_else"), "other", None),
+        (openai.APIConnectionError(request=REQUEST), "passes", None),                                  # no code: still passes
     ]
 
 
-@pytest.mark.parametrize("case", range(10))
+@pytest.mark.parametrize("case", range(13))
 def test_refusals_on_the_account_path(case):    # CRED-19, CRED-20, CRED-21
     error, kind, text = account_cases()[case]
     assert module.classify(error, ACCOUNT) == kind
@@ -186,6 +195,18 @@ def test_the_backend_hands_its_settings_to_the_provider_for_a_plan_refusal(accou
     assert isinstance(mapped, ProviderRefused) and str(mapped) == reason(Refusal.USAGE_LIMIT)
     assert backend._retries().retry_on(spent) is False   # the retry middleware does not send it again (MOD-4)
     assert LangGraphBackend(ENV)._mapped(status_error(openai.AuthenticationError, 401, "invalid_api_key")).__class__ is openai.AuthenticationError
+
+
+def test_the_backend_maps_a_streamed_usage_limit_to_a_refusal_it_does_not_retry(accounts):    # E5, PF-1, MOD-4
+    from mountainash_auth_openai import Refusal, reason
+
+    from agent_core.backends.langgraph.backend import LangGraphBackend
+    from agent_core.contracts.errors import ProviderRefused
+
+    spent = stream_error("subscription_sharing_usage_limit_exceeded")
+    mapped = LangGraphBackend(ACCOUNT)._mapped(spent)
+    assert isinstance(mapped, ProviderRefused) and str(mapped) == reason(Refusal.USAGE_LIMIT)
+    assert LangGraphBackend(ACCOUNT)._retries().retry_on(spent) is False
 
 
 async def test_on_the_account_path_the_request_takes_the_routes_shape(accounts):    # ROUTE.accepts_system_messages, ROUTE.tools_strict_by_default

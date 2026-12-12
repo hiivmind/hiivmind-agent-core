@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from agent_core.contracts.context import transcript_handover
-from agent_core.contracts.errors import RunCannotStart, SessionWaits, ToolServerError
+from agent_core.contracts.errors import RunCannotStart, SessionStopped, SessionWaits, ToolServerError
 from agent_core.contracts.events import NodeStarted
 from agent_core.contracts.facade import SequenceResult, SessionResult
 from agent_core.contracts.person import Person, Question
@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from agent_core.core.facade import Harness, _Run
 
 MENU = "What would you like to do?"
+STOPPED = "Send a message to try again."   # told after a stop's reason (PF-3)
 
 EXIT_HANDLING = ("route", "end")
 
@@ -54,10 +55,14 @@ def new_state() -> dict:
     """A new session's state (design §3.2). `units` maps a node run's checkpoint thread to its entry; `node` is the thread
     of the active node; `temporary` stays None until diversions are built (backlog 48); `started` counts the session's
     top-level runs. `read` counts the person's messages taken, `busy` is set while a task runs the session and left set
-    by one that dies, and `user` names whose session it is (runtime design §3.3, §3.4)."""
+    by one that dies, and `user` names whose session it is (runtime design §3.3, §3.4). `routing` is the transcript index
+    of the turn a routing run is routing, from its start until it returns, so that one that did not finish routes the
+    same turn again (PF-4). `stopped` is set while the session waits for the person's go-ahead after a stop:
+    `{"reason", "go_ahead"}`, `go_ahead` whether the go-ahead was taken (PF-3, PF-4)."""
     return {
         "facts": {}, "units": {}, "node": None, "temporary": None, "menu_waiting": False, "transcript": [],
-        "sequence": None, "status": "open", "started": 0, "read": 0, "busy": False, "user": "local",
+        "sequence": None, "status": "open", "started": 0, "read": 0, "busy": False, "user": "local", "routing": None,
+        "stopped": None,
     }
 
 
@@ -158,6 +163,14 @@ class RecordingPerson:
         self._port.add({"agent": text})
         await self._person.tell(text)
 
+    async def tell_saved(self, texts: tuple[str, ...]) -> None:
+        """Tell `texts`, added to the transcript in one save with what the caller changed in the state: a stop and its
+        notice are saved together (PF-3)."""
+        self._port.transcript.extend({"agent": text} for text in texts)
+        self._port.save()
+        for text in texts:
+            await self._person.tell(text)
+
     async def ask(self, question: Question) -> str:
         about = {"node": question.node, "number": question.number, "inputs": dict(question.inputs)}
         self._port.add({"agent": question.text, "question": about})
@@ -168,20 +181,32 @@ class RecordingPerson:
         delivered = self._delivered()
         return delivered if delivered is not None else self._heard(await self._person.hear())
 
+    async def go_ahead(self) -> str:
+        """The person's go-ahead after a stop (PF-4): the next message, marked in the transcript as a go-ahead, and taken
+        in the same save that adds it."""
+        return self._heard(await self._person.hear(), go_ahead=True)
+
     def _delivered(self) -> str | None:
+        """The message delivered before the process stopped, given again to the first question or turn while replaying. A
+        go-ahead is never given to another consumer (PF-4)."""
         port = self._port
-        if port.replaying and port.transcript and "user" in port.transcript[-1]:
+        last = port.transcript[-1] if port.transcript else {}
+        if port.replaying and "user" in last and not last.get("go_ahead"):
             port.replaying = False
-            return port.transcript[-1]["user"]
+            return last["user"]
         return None
 
-    def _heard(self, reply: str | None) -> str:
+    def _heard(self, reply: str | None, go_ahead: bool = False) -> str:
         if reply is None:
             self._port.left.set()
             raise SessionWaits()
         if self._port.inbox:
             self._port.state["read"] += 1   # saved with the entry
-        self._port.add({"user": reply})
+        entry = {"user": reply}
+        if go_ahead:
+            self._port.state["stopped"]["go_ahead"] = True   # saved with the entry
+            entry["go_ahead"] = True
+        self._port.add(entry)
         return reply
 
 
@@ -216,7 +241,8 @@ class Session:
         self, harness: Harness, session_id: str, state: dict, store: SessionStore, person: Person, inbox: bool = False,
     ):
         self._h, self.id, self.state = harness, session_id, state
-        for key, value in (("read", 0), ("busy", False), ("user", "local")):   # a state saved before these were kept
+        defaults = (("read", 0), ("busy", False), ("user", "local"), ("routing", None), ("stopped", None))
+        for key, value in defaults:   # a state saved before these were kept
             state.setdefault(key, value)
         self.port = SessionPort(state, store, session_id, person, inbox)
         self.dir = harness.runs / session_id
@@ -238,8 +264,15 @@ class Session:
             self.state["busy"] = True   # saved now: a process that dies from here on leaves it set (runtime design §3.3)
             self.port.save()
             try:
-                await first(run)
-                await self._loop(run)
+                step = first
+                while True:
+                    try:
+                        await step(run)
+                        await self._loop(run)
+                        break
+                    except SessionStopped as e:   # a provider's failure: told, then the go-ahead is heard (PF-3)
+                        await self._stop(e.reason)
+                        step = self._resume
             except SessionWaits:   # the person has gone: the session is saved and waits for them (SS-5)
                 pass
             rests = True
@@ -257,6 +290,25 @@ class Session:
             end_state=state, facts=self.state["facts"],
         )
         return SessionResult(self.id, state, dict(self.state["facts"]), record, self.dir)
+
+    async def _stop(self, reason: str) -> None:
+        """The session's work stopped (PF-2, PF-3): the stop is saved with its notice, and it ends any replay, so that the
+        same reason told again is told."""
+        self.port.replaying = False
+        self.state["stopped"] = {"reason": reason, "go_ahead": False}
+        await self.port.person.tell_saved((reason, STOPPED))
+
+    async def failed(self, error: Exception, recovery: bool) -> None:
+        """The session's task raised `error` (PF-6): the person is told. A task that was not a recovery leaves the session
+        busy, for recovery (runtime design §3.3); a recovery that raised makes it wait for a go-ahead, not busy."""
+        text = f"The session stopped on an error: {type(error).__name__}: {error}."
+        if recovery:   # it rests: it holds no open files (runtime design §3.5)
+            self.state["busy"] = False
+            await self._stop(text)
+            await self._h.release(self.port.run_dirs)
+            return
+        self.port.replaying = False
+        await self.port.person.tell(text)
 
     # --- the loop ------------------------------------------------------------------------------------------------------
 
@@ -296,19 +348,21 @@ class Session:
                 return item
         return None
 
-    async def _route(self, run: _Run) -> None:
-        """The routing run (SCOPE-6): handed the transcript before the person's last turn, and opened with that turn."""
+    async def _route(self, run: _Run, turn: int | None = None) -> None:
+        """The routing run (SCOPE-6): handed the transcript before the person's turn, and opened with that turn: the last
+        entry, or `turn`, the turn a stopped routing run was routing (PF-4)."""
         h = self._h
         self._routed += 1
         label = f"{ROUTING}#{self._routed}"
         run.labels.append(label)
         transcript = self.port.transcript
+        turn = len(transcript) - 1 if turn is None else turn
         resources = run.resources
         guide = resources.read("GATEWAY.md") if resources.exists("GATEWAY.md") else None
         instructions, tools, parts = make_routing_brief(h.instance, guide)
         policy = RoutingPolicy(
             label=label, topology=h.instance.topology, instructions=instructions, tools=tools,
-            handover=transcript_handover(transcript[:-1]), opening=transcript[-1]["user"], facts=self.state["facts"],
+            handover=transcript_handover(transcript[:turn]), opening=transcript[turn]["user"], facts=self.state["facts"],
             check=run.check_node, person=self.port.person, events=h.hub,
         )
         h.hub.emit(NodeStarted(label, ROUTING, parts, tuple(spec.name for spec in tools)))
@@ -317,7 +371,15 @@ class Session:
             return policy
 
         unit = Unit(ROUTING, {}, "start", f"{self.id}/r{self._routed}", start, run.declared, h.hub, h.instance.topology, run.call)
-        result = await h.recorded(None, run).run_node(unit)
+        self.state["routing"] = turn
+        self.port.save()
+        try:
+            result = await h.recorded(None, run, boundary=True).run_node(unit)
+        except SessionWaits:   # the person has gone mid-routing: their reply is a turn of its own, as before (SS-5)
+            self.state["routing"] = None
+            raise
+        self.state["routing"] = None
+        self.port.save()
         if result.exit == ENTERED:
             entered = result.outputs
             await self._enter(run, entered["name"], entered["inputs"], entered["checked"])
@@ -360,7 +422,7 @@ class Session:
             entry["checked"] = dict(checked)
         self.state["units"][thread], self.state["node"] = entry, thread
         self.port.save()
-        result = await self._h.recorded(run.backend_name, run).run_node(run.unit(name, inputs, "start", thread))
+        result = await self._h.recorded(run.backend_name, run, boundary=True).run_node(run.unit(name, inputs, "start", thread))
         await self._ended(thread, name, result, waited)
 
     async def _ended(self, thread: str, name: str, result: UnitResult, waited: bool = False) -> None:
@@ -392,13 +454,24 @@ class Session:
     # --- resuming ------------------------------------------------------------------------------------------------------
 
     async def _resume(self, run: _Run) -> None:
-        """Carry on from where the session stopped (design §3.5)."""
+        """Carry on from where the session stopped (design §3.5). A session stopped by a provider's failure first hears
+        the person's go-ahead (PF-3, PF-4)."""
         state, port = self.state, self.port
+        stopped = state["stopped"]
+        replay = stopped is None   # after a go-ahead nothing is replayed: what is told is new, and "go" answers nothing
+        if stopped is not None:
+            if not stopped["go_ahead"]:
+                await port.person.go_ahead()
+            state["stopped"] = None   # the stop is over: the work starts again from here (PF-4)
+            port.save()
         transcript = port.transcript
-        if state["sequence"] is not None:   # resumed by its journal, every unit on the backend it started with (ST-4)
+        if state["routing"] is not None:   # a routing run that did not finish: the same turn is routed again
+            port.replaying = replay
+            await self._route(run, state["routing"])
+        elif state["sequence"] is not None:   # resumed by its journal, every unit on the backend it started with (ST-4)
             sequence = state["sequence"]
             run_id = sequence["run_id"]
-            port.replaying = True
+            port.replaying = replay
             result = await self._h.sequence(
                 run_id, lambda m: m.resume(run_id), session=port, backend=sequence["backend"],
             )
@@ -406,14 +479,14 @@ class Session:
         elif state["node"] is not None:   # a unit in flight: continued on its thread, on the backend that started it (SS-11)
             thread = state["node"]
             entry = state["units"][thread]
-            port.replaying = True
+            port.replaying = replay
             unit = run.unit(entry["node"], entry["inputs"], "continue", thread)
-            result = await self._h.recorded(entry["backend"], run).run_node(unit)
+            result = await self._h.recorded(entry["backend"], run, boundary=True).run_node(unit)
             await self._ended(thread, entry["node"], result)
         elif state["menu_waiting"]:
-            port.replaying = True
+            port.replaying = replay
             await self._menu()
-        elif transcript and "user" in transcript[-1]:   # the routing run stopped before it entered anything
+        elif transcript and "user" in transcript[-1] and not transcript[-1].get("go_ahead"):   # routing stopped before it entered anything
             await self._route(run)
         elif transcript and "agent" in transcript[-1]:
             port.replaying = True

@@ -281,6 +281,48 @@ async def test_settle_raises_what_a_task_raised_before_it_was_settled(opened):  
         await h.sessions.settle()
 
 
+ERROR_TOLD = "The session stopped on an error: FileNotFoundError: "
+
+
+async def test_an_error_a_task_raises_is_told_and_raised(opened, tmp_path):   # PF-6
+    h = opened({})   # no routing script: routing the message raises
+    session_id = h.sessions.open()
+    h.sessions.send(session_id, "hello")
+    await until(lambda: status(h, session_id) == "resting")
+    with pytest.raises(FileNotFoundError):
+        await h.sessions.settle()
+    state = FileStore(tmp_path / "runs").load(session_id)
+    assert state["transcript"][-1]["agent"].startswith(ERROR_TOLD)
+    assert state["busy"] is True
+
+
+async def test_a_recovery_that_raises_waits_for_a_go_ahead(opened, tmp_path):   # E4, PF-6
+    saved(tmp_path / "runs", busy=True, transcript=[{"user": "record it"}], routing=0)
+    h = opened({})   # no routing script: the recovery raises again
+    assert h.sessions.recover() == [SESSION]
+    await h.sessions.settle()   # handled and told: not raised
+    state = FileStore(tmp_path / "runs").load(SESSION)
+    told = [e["agent"] for e in state["transcript"] if "agent" in e]
+    assert len(told) == 2 and told[0].startswith(ERROR_TOLD) and told[1] == "Send a message to try again."
+    assert state["busy"] is False and state["stopped"]["go_ahead"] is False
+    await h.close()
+    assert opened({}).sessions.recover() == []
+
+
+async def test_a_go_ahead_after_a_failed_recovery_routes_the_turn_it_was_routing(opened, tmp_path):   # E4
+    saved(tmp_path / "runs", busy=True, transcript=[{"user": "record it"}], routing=0)
+    first = opened({})
+    first.sessions.recover()
+    await first.sessions.settle()
+    await first.close()
+    h = opened({"@routing": [enter("record")], "record": [EXIT_NOTE]})
+    h.sessions.send(SESSION, "go")
+    await h.sessions.settle(SESSION)
+    assert h.sessions.read(SESSION)[0][-2:] == [
+        {"user": "go", "go_ahead": True}, {"node": "record", "inputs": {}, "outcome": "done"},
+    ]
+
+
 async def test_replies_from_a_person_of_the_callers_own_do_not_move_the_inbox_on(opened):   # final review 7
     from session_support import ScriptedPerson
 
@@ -356,3 +398,33 @@ async def test_releasing_survives_a_backend_made_meanwhile(opened, monkeypatch):
 
     monkeypatch.setattr(ScriptedBackend, "release", release)
     await h.release({h.runs / SESSION})
+
+
+async def test_a_recovery_after_a_routing_error_routes_the_turn_again(opened, tmp_path):   # final review 1, runtime design 3.3
+    first = opened({})   # no routing script: routing the message raises
+    session_id = first.sessions.open()
+    first.sessions.send(session_id, "record it")
+    await until(lambda: status(first, session_id) == "resting")
+    with pytest.raises(FileNotFoundError):
+        await first.sessions.settle()
+    await first.close()
+    h = opened({"@routing": [enter("record")], "record": [EXIT_NOTE]})
+    assert h.sessions.recover() == [session_id]
+    await h.sessions.settle()
+    assert h.sessions.read(session_id)[0][-1] == {"node": "record", "inputs": {}, "outcome": "done"}
+
+
+async def test_a_recovery_that_raises_releases_what_the_session_held(opened, tmp_path, monkeypatch):   # final review 4, runtime design 3.5
+    from agent_core.backends.scripted import ScriptedBackend
+
+    released = []
+
+    async def release(self, run_dirs):
+        released.extend(run_dirs)
+
+    monkeypatch.setattr(ScriptedBackend, "release", release)
+    saved(tmp_path / "runs", busy=True, transcript=[{"user": "record it"}], routing=0)
+    h = opened({})   # no routing script: the recovery raises
+    h.sessions.recover()
+    await h.sessions.settle()
+    assert h.runs / SESSION in released

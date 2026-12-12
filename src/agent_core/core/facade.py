@@ -23,7 +23,15 @@ from mountainash_settings import SettingsParameters
 
 from agent_core.contracts.backend import Backend
 from agent_core.contracts.context import HandoverRequest
-from agent_core.contracts.errors import FeatureNotSupported, RunCannotStart, ToolError, ToolServerError
+from agent_core.contracts.errors import (
+    FeatureNotSupported,
+    ProviderRefused,
+    ProviderUnavailable,
+    RunCannotStart,
+    SessionStopped,
+    ToolError,
+    ToolServerError,
+)
 from agent_core.contracts.events import Event, NodeStarted
 from agent_core.contracts.facade import Events, Extensions, Nodes, SequenceResult, Sequences, SessionResult, Sessions, Tools
 from agent_core.contracts.matrix import Feature
@@ -99,10 +107,12 @@ class _Asking:
 
 class _Recorded:
     """A backend as one run uses it: a failed node run, and a tool server that could not be reached, go into the run's
-    record (JOB-9a, TOOL-11e)."""
+    record (JOB-9a, TOOL-11e). At a session's boundary (`boundary`: the session's own work, not a summary made inside a
+    unit), a provider's failure goes into the record too and stops the session's work (PF-2)."""
 
-    def __init__(self, backend: Backend, run: _Run):
+    def __init__(self, backend: Backend, run: _Run, boundary: bool = False):
         self._backend, self._run = backend, run
+        self._stops = boundary and run.session is not None
 
     async def run_node(self, unit: Unit) -> UnitResult:
         return await self._record(unit, self._backend.run_node)
@@ -116,6 +126,11 @@ class _Recorded:
         except ToolServerError as e:
             self._run.failures.append({"node": unit.name, "error": f"{type(e).__name__}: {e}"})
             raise
+        except (ProviderRefused, ProviderUnavailable) as e:
+            if not self._stops:
+                raise
+            self._run.failures.append({"node": unit.name, "error": f"{type(e).__name__}: {e}"})
+            raise SessionStopped(str(e)) from e
         for step in result.steps:   # a failed inner step is a failure of the run, whether or not the fragment recovered
             if step["outcome"] == FAILED:
                 inner = UnitResult(FAILED, step.get("outputs", {}), step.get("reason"), step.get("detail", {}))
@@ -498,7 +513,7 @@ class _Sessions:
             if not state.get("busy") and not store.messages(session_id, state.get("read", 0)):
                 continue
             if store.claim(session_id):
-                tasks.start(session_id)
+                tasks.start(session_id, recovery=bool(state.get("busy")))
                 started.append(session_id)
         return started
 
@@ -723,7 +738,7 @@ class Harness:
         try:
             journal = self.journal()
             macro = Macro(
-                self.instance.topology, backends=lambda name: _Recorded(self.backend(name), run),
+                self.instance.topology, backends=lambda name: _Recorded(self.backend(name), run, boundary=True),
                 default_backend=backend or self.backend_name, make_unit=run.unit, journal=journal, call_tool=run.call,
                 check=run.check,
             )
@@ -768,9 +783,10 @@ class Harness:
             self._journal = self.lookup("journal", "dbos")(self.runs / "journal.sqlite", self.instance.name)
         return self._journal
 
-    def recorded(self, name: str | None, run: _Run) -> _Recorded:
-        """The backend `name` (None: the default) as `run` uses it: its failures go into the run's record."""
-        return _Recorded(self.backend(name), run)
+    def recorded(self, name: str | None, run: _Run, *, boundary: bool = False) -> _Recorded:
+        """The backend `name` (None: the default) as `run` uses it: its failures go into the run's record. `boundary`: the
+        session's own work, where a provider's failure stops the session (PF-2)."""
+        return _Recorded(self.backend(name), run, boundary)
 
     async def release(self, run_dirs: set[Path]) -> None:
         """Close what every backend this harness made holds open for these run directories (runtime design §3.5)."""
