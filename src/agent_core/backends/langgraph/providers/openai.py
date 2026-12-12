@@ -63,8 +63,9 @@ def _code(error: BaseException) -> str | None:
 
 def _account_refusal(error: BaseException) -> tuple[Literal["passes", "will not pass"], str] | None:
     """On the account path: the sign-in package's own errors, and the subscription route's refusals read through the
-    package's table, from an HTTP status error or a streamed `error` event (`ValueError("<code>: <message>")`).
-    `None` for anything the package does not name: today's rules then apply (CRED-19, CRED-20, CRED-21)."""
+    package's table, from an HTTP status error, a bare `openai.APIError` raised from a stream that began with HTTP 200
+    (PF-1), or a streamed `error` event (`ValueError("<code>: <message>")`). `None` for anything the package does not
+    name: today's rules then apply (CRED-19, CRED-20, CRED-21)."""
     from mountainash_auth_openai import PlanPermissionRequired, RefreshFailed, Refusal, SignInRequired, reason
     from mountainash_auth_openai import classify as route_refusal
 
@@ -74,6 +75,8 @@ def _account_refusal(error: BaseException) -> tuple[Literal["passes", "will not 
         return "passes", str(error)   # the sign-in is kept; a later call may pass
     if isinstance(error, openai.APIStatusError):
         refused = route_refusal(_code(error), error.status_code)
+    elif isinstance(error, openai.APIError):
+        refused = route_refusal(_code(error), None)
     elif isinstance(error, ValueError):
         code, colon, _ = str(error).partition(": ")
         refused = route_refusal(code, None) if colon else Refusal.OTHER
