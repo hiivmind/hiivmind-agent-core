@@ -177,10 +177,13 @@ class RecordingPerson:
         return self._heard(await self._person.hear(), go_ahead=True)
 
     def _delivered(self) -> str | None:
+        """The message delivered before the process stopped, given again to the first question or turn while replaying. A
+        go-ahead is never given to another consumer (PF-4)."""
         port = self._port
-        if port.replaying and port.transcript and "user" in port.transcript[-1]:
+        last = port.transcript[-1] if port.transcript else {}
+        if port.replaying and "user" in last and not last.get("go_ahead"):
             port.replaying = False
-            return port.transcript[-1]["user"]
+            return last["user"]
         return None
 
     def _heard(self, reply: str | None, go_ahead: bool = False) -> str:
@@ -327,19 +330,21 @@ class Session:
                 return item
         return None
 
-    async def _route(self, run: _Run) -> None:
-        """The routing run (SCOPE-6): handed the transcript before the person's last turn, and opened with that turn."""
+    async def _route(self, run: _Run, turn: int | None = None) -> None:
+        """The routing run (SCOPE-6): handed the transcript before the person's turn, and opened with that turn: the last
+        entry, or `turn`, the turn a stopped routing run was routing (PF-4)."""
         h = self._h
         self._routed += 1
         label = f"{ROUTING}#{self._routed}"
         run.labels.append(label)
         transcript = self.port.transcript
+        turn = len(transcript) - 1 if turn is None else turn
         resources = run.resources
         guide = resources.read("GATEWAY.md") if resources.exists("GATEWAY.md") else None
         instructions, tools, parts = make_routing_brief(h.instance, guide)
         policy = RoutingPolicy(
             label=label, topology=h.instance.topology, instructions=instructions, tools=tools,
-            handover=transcript_handover(transcript[:-1]), opening=transcript[-1]["user"], facts=self.state["facts"],
+            handover=transcript_handover(transcript[:turn]), opening=transcript[turn]["user"], facts=self.state["facts"],
             check=run.check_node, person=self.port.person, events=h.hub,
         )
         h.hub.emit(NodeStarted(label, ROUTING, parts, tuple(spec.name for spec in tools)))
@@ -348,7 +353,7 @@ class Session:
             return policy
 
         unit = Unit(ROUTING, {}, "start", f"{self.id}/r{self._routed}", start, run.declared, h.hub, h.instance.topology, run.call)
-        self._turn = len(transcript) - 1
+        self._turn = turn
         result = await h.recorded(None, run, boundary=True).run_node(unit)
         self._turn = None
         if result.exit == ENTERED:
@@ -429,13 +434,20 @@ class Session:
         the person's go-ahead (PF-3, PF-4)."""
         state, port = self.state, self.port
         stopped = state["stopped"]
-        if stopped is not None and not stopped["go_ahead"]:
-            await port.person.go_ahead()
+        replay = stopped is None   # after a go-ahead nothing is replayed: what is told is new, and "go" answers nothing
+        if stopped is not None:
+            if not stopped["go_ahead"]:
+                await port.person.go_ahead()
+            state["stopped"] = None   # the stop is over: the work starts again from here (PF-4)
+            port.save()
+            if stopped["turn"] is not None:
+                await self._route(run, stopped["turn"])
+                return
         transcript = port.transcript
         if state["sequence"] is not None:   # resumed by its journal, every unit on the backend it started with (ST-4)
             sequence = state["sequence"]
             run_id = sequence["run_id"]
-            port.replaying = True
+            port.replaying = replay
             result = await self._h.sequence(
                 run_id, lambda m: m.resume(run_id), session=port, backend=sequence["backend"],
             )
@@ -443,14 +455,14 @@ class Session:
         elif state["node"] is not None:   # a unit in flight: continued on its thread, on the backend that started it (SS-11)
             thread = state["node"]
             entry = state["units"][thread]
-            port.replaying = True
+            port.replaying = replay
             unit = run.unit(entry["node"], entry["inputs"], "continue", thread)
             result = await self._h.recorded(entry["backend"], run, boundary=True).run_node(unit)
             await self._ended(thread, entry["node"], result)
         elif state["menu_waiting"]:
-            port.replaying = True
+            port.replaying = replay
             await self._menu()
-        elif transcript and "user" in transcript[-1]:   # the routing run stopped before it entered anything
+        elif transcript and "user" in transcript[-1] and not transcript[-1].get("go_ahead"):   # routing stopped before it entered anything
             await self._route(run)
         elif transcript and "agent" in transcript[-1]:
             port.replaying = True

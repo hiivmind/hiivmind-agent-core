@@ -15,7 +15,9 @@ sys.path.insert(0, str(CONFORMANCE))
 import script_model  # noqa: E402, F401  (registers the `script` model provider)
 
 import agent_core  # noqa: E402
-from agent_core.contracts.events import ModelRequested  # noqa: E402
+from agent_core.contracts.events import ModelRequested, NodeStarted, ToolReturned  # noqa: E402
+from agent_core.contracts.values import Message  # noqa: E402
+from session_support import ScriptedPerson  # noqa: E402
 from agent_core.core.session import new_state  # noqa: E402
 from agent_core.stores.file import FileStore  # noqa: E402
 
@@ -86,6 +88,24 @@ def saved(tmp_path, **changes):
     state.update(changes)
     FileStore(tmp_path / "runs").save(SESSION, state)
     return state
+
+
+def calls(h, name):
+    return [e for e in h.events.record() if isinstance(e, ToolReturned) and e.call.name == name]
+
+
+def routing_openings(h):
+    """What each routing run was opened with: the first message of its first request's conversation. Each session task
+    numbers its routing runs from one, so a run is found by its start, not its label."""
+    firsts, started = [], False
+    for e in h.events.record():
+        if isinstance(e, NodeStarted):
+            started = e.node == "@routing"
+        elif started and isinstance(e, ModelRequested):
+            conversation = [part for part in e.parts if part.kind == "conversation"]
+            firsts.append(conversation[0].messages[0])
+            started = False
+    return firsts
 
 
 async def rested(h, message, session_id=None):
@@ -179,3 +199,91 @@ async def test_a_state_saved_before_stops_resumes_as_before(opened, tmp_path):  
     assert h.sessions.recover() == [SESSION]
     await h.sessions.settle()
     assert stored(tmp_path)["facts"] == {"note": "n"}
+
+
+# --- the go-ahead (Task 3) ---------------------------------------------------------------------------------------------
+
+async def test_the_go_ahead_is_not_routed_and_the_stopped_turn_is_routed_again(opened, tmp_path):   # E1, PF-4
+    h = opened(ROUTED_ONCE_REFUSED)
+    session_id = await rested(h, "record it")
+    h.sessions.send(session_id, "go")
+    await h.sessions.settle(session_id)
+    assert transcript(h, session_id)[3:] == [
+        {"user": "go", "go_ahead": True}, {"node": "record", "inputs": {}, "outcome": "done"},
+    ]
+    assert len([e for e in h.events.record() if isinstance(e, NodeStarted) and e.node == "@routing"]) == 2
+    assert routing_openings(h) == [Message("user", "record it")] * 2
+    assert stored(tmp_path, session_id)["stopped"] is None
+
+
+async def test_a_refused_node_continues_from_its_checkpoint(opened):   # PF-4
+    lookup = [[["lookup_revision", {}]], REFUSE, EXIT]
+    h = opened({"@routing": [enter("lookup", {"name": "alpha"})], "lookup": lookup})
+    session_id = await rested(h, "look up alpha")
+    h.sessions.send(session_id, "go")
+    await h.sessions.settle(session_id)
+    assert len(calls(h, "lookup_revision")) == 1
+    assert transcript(h, session_id)[-1] == {"node": "lookup", "inputs": {"name": "alpha"}, "outcome": "done"}
+
+
+async def test_a_refused_step_continues_and_the_steps_before_it_do_not_run_again(opened):   # E2
+    count = [REFUSE, [["shell__run", {"command": "echo hello"}]], EXIT_TOTAL]
+    scripts = {
+        "@routing": [enter("lookup_then_count", {"name": "alpha"})],
+        "lookup": [[["lookup_revision", {}]], EXIT], "count": count,
+    }
+    h = opened(scripts)
+    session_id = await rested(h, "look up alpha and count it")
+    h.sessions.send(session_id, "go")
+    await h.sessions.settle(session_id)
+    assert len(calls(h, "lookup_revision")) == 1
+    [ended] = [e for e in transcript(h, session_id) if "sequence" in e]
+    assert (ended["sequence"], ended["end"]) == ("lookup_then_count", "done")
+
+
+async def test_the_same_refusal_twice_needs_a_second_message(opened):   # Review Focus 1
+    h = opened({"@routing": [enter("record")], "record": [REFUSE, REFUSE, EXIT_NOTE]})
+    session_id = await rested(h, "record it")
+    h.sessions.send(session_id, "go")
+    await until(lambda: [e.get("agent") for e in transcript(h, session_id)].count(PROMPT) == 2)
+    await until(lambda: status(h, session_id) == "resting")
+    said = transcript(h, session_id)
+    assert [e.get("agent") for e in said].count(REFUSED) == 2
+    assert not [e for e in said if e.get("node") == "record"]
+    h.sessions.send(session_id, "go again")
+    await h.sessions.settle(session_id)
+    assert transcript(h, session_id)[-1] == {"node": "record", "inputs": {}, "outcome": "done"}
+
+
+async def test_a_question_asked_after_a_go_ahead_waits_for_a_new_message(opened):   # E6, Review Focus 4
+    h = opened({"@routing": [enter("ask")], "ask": [REFUSE, ASK, EXIT_COLOUR]}, idle=5)
+    session_id = h.sessions.open()
+    h.sessions.send(session_id, "ask me")
+    await until(lambda: transcript(h, session_id)[-1:] == [{"agent": PROMPT}])
+    h.sessions.send(session_id, "go")
+    await until(lambda: status(h, session_id) == "listening" and transcript(h, session_id)[-1].get("agent") == "Which colour?")
+    h.sessions.send(session_id, "red")
+    await h.sessions.settle(session_id)
+    said = [e["user"] for e in transcript(h, session_id) if "user" in e]
+    assert said == ["ask me", "go", "red"]
+    assert transcript(h, session_id)[-1] == {"node": "ask", "inputs": {}, "outcome": "done"}
+
+
+async def test_a_go_ahead_taken_before_a_crash_is_not_heard_again(opened, tmp_path):   # Review Focus 2
+    thread = f"{SESSION}/1"
+    saved(tmp_path, busy=True, node=thread, started=1, read=2,
+          transcript=[{"user": "record it"}, {"agent": REFUSED}, {"agent": PROMPT}, {"user": "go", "go_ahead": True}],
+          units={thread: {"node": "record", "inputs": {}, "backend": "langgraph"}},
+          stopped={"reason": REFUSED, "turn": None, "go_ahead": True})
+    h = opened({"record": [EXIT_NOTE]})
+    assert h.sessions.recover() == [SESSION]
+    await h.sessions.settle()
+    state = stored(tmp_path)
+    assert (state["facts"], state["read"], state["stopped"]) == ({"note": "n"}, 2, None)
+
+
+async def test_a_session_with_the_callers_person_takes_the_go_ahead_from_them(opened):   # PF-4, design 3.2
+    h = opened(ROUTED_ONCE_REFUSED, person=ScriptedPerson(["record it", "go", None]))
+    result = await h.sessions.start()
+    assert (result.state, result.facts) == ("waiting", {"note": "n"})
+    assert routing_openings(h) == [Message("user", "record it")] * 2
