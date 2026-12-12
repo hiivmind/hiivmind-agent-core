@@ -51,6 +51,6 @@ class SessionStopped(BaseException):
     is, so that the walk and the journal record no end for it and the unit keeps its checkpoint; the session tells the
     person and waits for their go-ahead. Made by the core above the backend; no backend sees it."""
 
-    def __init__(self, node: str, reason: str):
+    def __init__(self, reason: str):
         super().__init__(reason)
-        self.node, self.reason = node, reason
+        self.reason = reason

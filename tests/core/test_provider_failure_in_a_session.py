@@ -124,7 +124,7 @@ async def test_a_refused_routing_run_tells_why_and_rests_not_busy(opened, tmp_pa
     assert transcript(h, session_id) == [{"user": "record it"}, {"agent": REFUSED}, {"agent": PROMPT}]
     state = stored(tmp_path, session_id)
     assert state["busy"] is False
-    assert state["stopped"] == {"reason": REFUSED, "turn": 0, "go_ahead": False}
+    assert (state["stopped"], state["routing"]) == ({"reason": REFUSED, "go_ahead": False}, 0)
     result = await h.sessions.settle(session_id)
     assert result.state == "waiting"
     assert {"node": "@routing", "error": f"ProviderRefused: {REFUSED}"} in result.record.failures
@@ -138,8 +138,8 @@ async def test_a_stopped_session_is_not_recovered_without_a_message(opened, tmp_
 
 
 async def test_a_session_killed_after_its_stop_was_saved_hears_and_calls_no_model(opened, tmp_path):   # Review Focus 2, E3
-    saved(tmp_path, busy=True, transcript=[{"user": "record it"}, {"agent": REFUSED}],
-          stopped={"reason": REFUSED, "turn": 0, "go_ahead": False})
+    saved(tmp_path, busy=True, transcript=[{"user": "record it"}, {"agent": REFUSED}, {"agent": PROMPT}], routing=0,
+          stopped={"reason": REFUSED, "go_ahead": False})
     h = opened(ROUTED_ONCE_REFUSED)
     assert h.sessions.recover() == [SESSION]
     await h.sessions.settle()
@@ -274,7 +274,7 @@ async def test_a_go_ahead_taken_before_a_crash_is_not_heard_again(opened, tmp_pa
     saved(tmp_path, busy=True, node=thread, started=1, read=2,
           transcript=[{"user": "record it"}, {"agent": REFUSED}, {"agent": PROMPT}, {"user": "go", "go_ahead": True}],
           units={thread: {"node": "record", "inputs": {}, "backend": "langgraph"}},
-          stopped={"reason": REFUSED, "turn": None, "go_ahead": True})
+          stopped={"reason": REFUSED, "go_ahead": True})
     h = opened({"record": [EXIT_NOTE]})
     assert h.sessions.recover() == [SESSION]
     await h.sessions.settle()
@@ -287,3 +287,30 @@ async def test_a_session_with_the_callers_person_takes_the_go_ahead_from_them(op
     result = await h.sessions.start()
     assert (result.state, result.facts) == ("waiting", {"note": "n"})
     assert routing_openings(h) == [Message("user", "record it")] * 2
+
+
+# --- the final review's findings ---------------------------------------------------------------------------------------
+
+async def test_a_stop_is_saved_with_its_notice(opened, tmp_path, monkeypatch):   # final review 3
+    saves = []
+    save = FileStore.save
+
+    def kept(self, session_id, state):
+        saves.append(json.loads(json.dumps(state)))
+        return save(self, session_id, state)
+
+    monkeypatch.setattr(FileStore, "save", kept)
+    h = opened(ROUTED_ONCE_REFUSED)
+    await rested(h, "record it")
+    stopped = [state for state in saves if state.get("stopped")]
+    assert stopped and all(state["transcript"][-2:] == [{"agent": REFUSED}, {"agent": PROMPT}] for state in stopped)
+
+
+async def test_a_go_ahead_taken_before_a_crash_routes_the_stopped_turn(opened, tmp_path):   # final review 2
+    saved(tmp_path, busy=True, routing=0, read=2,
+          transcript=[{"user": "record it"}, {"agent": REFUSED}, {"agent": PROMPT}, {"user": "go", "go_ahead": True}])
+    h = opened({"@routing": [enter("record")], "record": [EXIT_NOTE]})
+    assert h.sessions.recover() == [SESSION]
+    await h.sessions.settle()
+    assert stored(tmp_path)["transcript"][-1] == {"node": "record", "inputs": {}, "outcome": "done"}
+    assert routing_openings(h) == [Message("user", "record it")]

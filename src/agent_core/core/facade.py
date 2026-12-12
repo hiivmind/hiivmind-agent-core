@@ -130,7 +130,7 @@ class _Recorded:
             if not self._stops:
                 raise
             self._run.failures.append({"node": unit.name, "error": f"{type(e).__name__}: {e}"})
-            raise SessionStopped(unit.name, str(e)) from e
+            raise SessionStopped(str(e)) from e
         for step in result.steps:   # a failed inner step is a failure of the run, whether or not the fragment recovered
             if step["outcome"] == FAILED:
                 inner = UnitResult(FAILED, step.get("outputs", {}), step.get("reason"), step.get("detail", {}))
