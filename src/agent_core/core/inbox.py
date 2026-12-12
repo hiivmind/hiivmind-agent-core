@@ -64,7 +64,8 @@ class InboxPerson:
 class SessionTasks:
     """At most one task per session in this process. A task claims its session, runs it (from its start if it never ran,
     else resumed) until it rests or ends, and runs it again while unread messages remain; it releases the claim when it
-    ends. A session that raises stays busy, for recovery (design §3.3); `settle` raises what it raised."""
+    ends. A session that raises is told what it raised. It stays busy, for recovery (design §3.3), and `settle` raises
+    what it raised; a recovery that raises waits for a go-ahead instead, and is not raised (PF-6)."""
 
     def __init__(self, harness: Harness, store: SessionStore):
         self._h, self._store = harness, store
@@ -84,16 +85,17 @@ class SessionTasks:
         person = self._persons.get(session_id)
         return person is not None and person.listening
 
-    def start(self, session_id: str) -> None:
-        """Start the session's task, or wake the one it has."""
+    def start(self, session_id: str, recovery: bool = False) -> None:
+        """Start the session's task, or wake the one it has. `recovery`: `recover()` starts it for a session a process left
+        busy; the task's first run is then a recovery (PF-6)."""
         if session_id in self._tasks:
             person = self._persons.get(session_id)
             if person is not None:
                 person.arrived()
             return
-        self._tasks[session_id] = asyncio.create_task(self._run(session_id), name=session_id)
+        self._tasks[session_id] = asyncio.create_task(self._run(session_id, recovery), name=session_id)
 
-    async def _run(self, session_id: str) -> None:
+    async def _run(self, session_id: str, recovery: bool) -> None:
         store = self._store
         try:
             if not store.claim(session_id):
@@ -109,9 +111,14 @@ class SessionTasks:
                 self._persons[session_id], self._live[session_id] = person, session.state
                 try:   # a session that never ran is entered where it was opened, even after a crash (final review 2)
                     result = await (session.run(state.get("enter")) if never else session.resume())
-                except Exception as e:
-                    self._ended[session_id] = e
+                except Exception as e:   # told; a recovery's is handled, not raised again (PF-6)
+                    await session.failed(e, recovery)
+                    if recovery:
+                        self._ended.pop(session_id, None)
+                    else:
+                        self._ended[session_id] = e
                     return
+                recovery = False   # a later run, for messages that came while it rested, is not a recovery
                 self._ended[session_id] = result
                 if result.state == "ended" or not store.messages(session_id, session.state["read"]):
                     return   # it rests; a message that came after its last wait was read on the line above

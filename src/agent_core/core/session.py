@@ -292,6 +292,17 @@ class Session:
         await port.person.tell(reason)
         await port.person.tell(STOPPED)
 
+    async def failed(self, error: Exception, recovery: bool) -> None:
+        """The session's task raised `error` (PF-6): the person is told. A task that was not a recovery leaves the session
+        busy, for recovery (runtime design §3.3); a recovery that raised makes it wait for a go-ahead, not busy."""
+        text = f"The session stopped on an error: {type(error).__name__}: {error}."
+        if recovery:
+            self.state["busy"] = False
+            await self._stop(text, self._turn)
+            return
+        self.port.replaying = False
+        await self.port.person.tell(text)
+
     # --- the loop ------------------------------------------------------------------------------------------------------
 
     async def _open(self, run: _Run, name: str | None) -> None:

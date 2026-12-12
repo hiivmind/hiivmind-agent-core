@@ -513,7 +513,7 @@ class _Sessions:
             if not state.get("busy") and not store.messages(session_id, state.get("read", 0)):
                 continue
             if store.claim(session_id):
-                tasks.start(session_id)
+                tasks.start(session_id, recovery=bool(state.get("busy")))
                 started.append(session_id)
         return started
 
