@@ -24,7 +24,7 @@ Puts a question to the person with the `ask` verb, in the words given. Write the
 2. ASK "Which sources should I update?" When the person answers, STATE.set `sources` to the answer.
 ```
 
-Not this: `ASK` for an input the node could be given. Declare it as an input and test it with `IF input <name> is not given`.
+Not this: `ASK` for an input the node could be given. Declare it as an input and test it with `IF "<its label>" is not given`.
 
 ### STATE.set / STATE.get
 
@@ -71,7 +71,7 @@ Branches on a value the model checks, not judges. Name the value, then use one o
 
 ```text
 2. IF the result of step 1: exists is true: go to step 6. OTHERWISE: go on.
-3. IF input `label` is not given: ASK "What is the concept called?" and STATE.set `label` to the answer.
+3. IF "Label" is not given: ASK "What is the concept called?" and STATE.set `label` to the answer.
 ```
 
 Not this: `IF the content looks good`. That is a judgement: write a `DECIDE`.
@@ -136,7 +136,7 @@ Not this: a value computed during the run inside the template; it is not filled.
 Checks a list of conditions against the values the node has. Say what to do when one fails; without that, the model exits `failed` naming the condition.
 
 ```text
-3. VALIDATE: input `sources` is given; `branch` is not empty.
+3. VALIDATE: "Sources to update" is given; `branch` is not empty.
    If a condition fails, EXIT `failed` with output `reason` naming it.
 ```
 
@@ -156,7 +156,7 @@ A result that begins with `error:` is a failed call. The model does not repeat i
 
 ### not given and not set
 
-`not given` is an input that was not given to the node; `not set` is a fact that has not been recorded. Test them with `IF input <name> is not given` and `IF <name> is not set`. The model never makes a value up, so a procedure that needs a value it may lack says where to get it.
+`not given` is an input that was not given to the node; `not set` is a fact that has not been recorded. Test them with `IF "<its label>" is not given` and `IF <name> is not set`. The model never makes a value up, so a procedure that needs a value it may lack says where to get it.
 
 ### Phases
 
@@ -172,7 +172,7 @@ Outputs: `sources_updated`
 
 A check is code-like: a value is compared with a test, and two readers get the same answer. A judgement needs the model's reading. Keep them apart, so that a reader of the procedure sees where the model decides.
 
-- An `IF` names the value it tests: an input (`input sources`), a fact (`branch`), or a field of a numbered step's result (`the result of step 2: exists`). Never "it" or "the result".
+- An `IF` names the value it tests: an input, by the label the procedure shows it under (`"Sources to update"`, from the line `Sources to update: {{input.sources}}.`), a fact (`branch`), or a field of a numbered step's result (`the result of step 2: exists`). Never "it" or "the result".
 - An `IF` uses one of the eight tests. A test outside them is a judgement: write a `DECIDE`.
 - A `DECIDE` lists every outcome, each with its action, and says what to do when none fits.
 - Write `OTHERWISE` where not holding changes the path.
@@ -191,7 +191,7 @@ Who reads a value decides where it is kept.
 - **The node works through items and must not lose its place:** that is its todo list, kept with `TODO`. The harness shows it to the person, records its last state, and keeps it with the node's checkpoint, but it is never a fact: no later node and no check can read it.
 - **Only the model reads it** (a count, a position, a working thought): it is kept nowhere. If the model loses it, it works it out again from the conversation.
 
-Never `STATE.set` a counter or the node's progress: it becomes a fact that later nodes see, and nothing ever clears it.
+Never `STATE.set` a counter or the node's progress: it would sit among the values a check or a tool reads, and neither the person nor the record would see it as progress.
 
 A procedure that says "Keep a list `X`, empty to begin with" mixes two of these. Split it:
 

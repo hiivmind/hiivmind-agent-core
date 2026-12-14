@@ -48,6 +48,7 @@ class NodeEnded:
     node: str
     exit: str
     reason: HarnessReason | None
+    todos: tuple[Item, ...] | None = None   # the node run's todo list as it ended; None if it kept none
 
 
 @dataclass(frozen=True)

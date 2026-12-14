@@ -2,7 +2,7 @@
 
 import pytest
 
-from agent_core.contracts.events import NodeStarted, ToolReturned, WorkListChanged
+from agent_core.contracts.events import NodeEnded, NodeStarted, ToolReturned, WorkListChanged
 
 EXIT = [["exit", {"outcome": "done", "outputs": {"note": "n"}}]]
 THREE = {"op": "set", "items": [{"id": "a", "content": "A"}, {"id": "b", "content": "B"}, {"id": "c", "content": "C"}]}
@@ -122,3 +122,11 @@ async def test_each_change_emits_one_event_with_its_changed_items(harness, with_
     assert changes[1].changed[0]["status"] == "in_progress" and changes[1].counts["in_progress"] == 1
     assert [e.op.rsplit("/", 1)[1] for e in changes] == calls
     assert outcome.notes[0].todos == changes[1].items   # the record keeps the node run's last list
+
+
+@pytest.mark.feature("F25")
+async def test_a_node_run_ends_with_its_list(harness, with_todo):   # final review 2
+    h = harness({"record": [[["todo", THREE]], EXIT]}, instance=with_todo)
+    await h.nodes.run("record")
+    [ended] = [e for e in h.events.record() if isinstance(e, NodeEnded)]
+    assert [i["id"] for i in ended.todos] == ["a", "b", "c"]

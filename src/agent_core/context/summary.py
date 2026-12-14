@@ -13,8 +13,9 @@ INSTRUCTIONS = (
 @register("context", "summary")
 class SummaryStrategy:
     async def build(self, request: HandoverRequest) -> tuple[Message, ...]:
-        if not request.transcript:
+        handed = transcript_handover(request.transcript)
+        if not handed:   # nothing was said: a transcript of `todo` entries only is no conversation (WL-9)
             return ()
-        text = "\n".join(f"{m.kind}: {m.text}" for m in transcript_handover(request.transcript))
+        text = "\n".join(f"{m.kind}: {m.text}" for m in handed)
         summary = await request.summarise(INSTRUCTIONS, text)
         return (Message("user", f"(The harness: a summary of the session so far. {summary})"),)

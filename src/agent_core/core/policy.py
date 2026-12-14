@@ -202,7 +202,8 @@ class NodePolicy:
             result = UnitResult(
                 ending["outcome"], ending["outputs"], reason=ending.get("reason"), detail=ending.get("detail") or {}
             )
-        self._events.emit(NodeEnded(self.label, self.node, result.exit, result.reason))
+        todos = state.get("todos")   # the list it ends with, a list restored from a checkpoint included (WL-9)
+        self._events.emit(NodeEnded(self.label, self.node, result.exit, result.reason, tuple(todos) if todos else None))
         if ending is not None and self.definition.shows:   # SHOW-2: by code, one message, before the node's entry
             produced = {**state["outputs"], **result.outputs}   # what it recorded, and what its exit gave, the exit winning
             shown = [str(produced[name]) for name in self.definition.shows if name in produced]
@@ -296,9 +297,11 @@ def _changed(op: str, given: list[dict], items: list[Item]) -> list[Item] | str:
         if op == "add" and (already := next((i["id"] for i in fresh if i["id"] in held), None)) is not None:
             return f"the todo list already has an item `{already}`"
         new = fresh if op == "set" else [*copy.deepcopy(items), *fresh]
-    ids = [item["id"] for item in new]
-    if (twice := next((i for n, i in enumerate(ids) if i in ids[:n]), None)) is not None:
-        return f"the item id `{twice}` is given twice"
+        seen: set[str] = set()   # an `update` changes no id, so only these can repeat one
+        for item in new:
+            if item["id"] in seen:
+                return f"the item id `{item['id']}` is given twice"
+            seen.add(item["id"])
     if sum(item["status"] == "in_progress" for item in new) > 1:
         return "only one item may be in progress at a time"
     return new

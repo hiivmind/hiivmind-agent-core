@@ -136,3 +136,15 @@ async def test_a_session_resumed_after_a_todo_entry_routes_the_turn_before_it(op
             openings.append([p for p in e.parts if p.kind == "conversation"][0].messages[0])
             started = False
     assert openings == [Message("user", "record it")]
+
+
+async def test_a_transcript_of_only_todo_entries_is_summarised_without_a_model_call():   # final review 4
+    from agent_core.context.summary import SummaryStrategy
+    from agent_core.contracts.context import HandoverRequest
+    from agent_core.contracts.topology import NodeContract
+
+    async def summarise(instructions, text):
+        raise AssertionError("no model call for a conversation that is empty")
+
+    request = HandoverRequest((entry("record", "t/1"),), {}, "record", {}, NodeContract("record", (), ("note",), ("done",)), summarise)
+    assert await SummaryStrategy().build(request) == ()

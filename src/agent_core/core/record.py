@@ -5,7 +5,7 @@ from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from agent_core.contracts.events import Event, ModelRequested, ModelResponded, NodeStarted, RequestPart, WorkListChanged
+from agent_core.contracts.events import Event, ModelRequested, ModelResponded, NodeEnded, NodeStarted, RequestPart, WorkListChanged
 from agent_core.contracts.facade import RunRecord
 from agent_core.contracts.unit import UnitResult
 from agent_core.contracts.values import NodeNote, Usage
@@ -54,6 +54,8 @@ def notes(events: Iterable[Event], labels: Collection[str]) -> tuple[NodeNote, .
             responses.setdefault(event.label, []).append(event.response.usage)
         elif isinstance(event, WorkListChanged):
             todos[event.label] = event.items
+        elif isinstance(event, NodeEnded) and event.todos is not None:   # as it ended: a resumed run may change nothing
+            todos[event.label] = event.todos
     found = []
     for label in labels:
         if label not in started:   # the node did not start: no model was called for it

@@ -79,6 +79,13 @@ def test_the_record_keeps_the_last_state_of_a_node_runs_list():   # WL-9
     assert (one.todos, two.todos) == (last, None)   # a run that kept no list has none
 
 
+def test_a_note_keeps_the_list_its_node_run_ended_with():   # final review 2: a list restored from a checkpoint
+    last = ({"id": "a", "content": "A", "status": "done"},)
+    events = (started("scan#1"), NodeEnded("scan#1", "scan", "done", None, last))
+    [note] = notes(events, ["scan#1"])
+    assert note.todos == last
+
+
 def test_a_failed_result_is_kept_as_the_node_with_what_the_result_said():  # JOB-9a
     result = UnitResult("failed", {}, reason="needs_input", detail={"question": "Which colour?"})
     assert failure("asker", result) == {

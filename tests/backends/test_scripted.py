@@ -139,3 +139,21 @@ async def test_each_response_is_given_to_the_policy_once_before_its_calls_run(tm
     policy = Replying(None)
     await with_scripts(tmp_path, n=[[["a", {}], ["b", {}]], "done"]).run_node(unit_of(policy))
     assert policy.seen == [("responded", 2), ("call", "a"), ("call", "b"), ("responded", 0)]
+
+
+class Ids(Replying):
+    def __init__(self, label):
+        super().__init__()
+        self.label, self.ids = label, []
+
+    async def call(self, call, state):
+        self.ids.append(call.id)
+        return CallResult("ok")
+
+
+async def test_a_unit_run_again_makes_the_same_call_ids(tmp_path):   # final review 3: a todo entry's op is not added twice
+    backend = with_scripts(tmp_path, n=[[["a", {}], ["b", {}]], [["c", {}]]])
+    first, again = Ids("n#1"), Ids("n#2")   # a continued unit starts a node run with a new number
+    await backend.run_node(unit_of(first))
+    await backend.run_node(unit_of(again))
+    assert first.ids == again.ids and len(set(first.ids)) == 3
