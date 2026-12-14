@@ -46,6 +46,18 @@ def test_the_rendered_engine_lists_each_offered_verb_and_no_other(instance):    
     assert "`enter(" not in text
 
 
+def test_the_todo_lines_are_sent_only_when_todo_is_offered(instance):                     # WL-1, WL-10
+    plain = instance.nodes["plain"]
+    resources = FolderSource(instance.root)
+    kept, _, _ = make_brief(instance, dataclasses.replace(plain, todo=True), inputs={}, session={}, values={},
+                            settings=None, resources=resources, tools={})
+    text, _, _ = brief(instance)
+    lines = ("- `TODO.set` / `TODO.add` / `TODO.update`: call `todo`", "keep it with `todo`, never with `state_set`")
+    assert all(line in kept for line in lines) and not any(line in text for line in lines)
+    routing, _, _ = make_routing_brief(instance, None)
+    assert not any("<!-- todo -->" in t or "<!-- /todo -->" in t for t in (kept, text, routing))
+
+
 def test_the_brief_offers_the_job_verbs_then_the_nodes_tools(instance, broken):           # NODE-6a
     broken.frontmatter("consult", **{"allowed-tools": "[lookup]"})   # a function tool: declared, keyed and offered as `lookup`
     _, tools, _ = brief(load(broken.root), "consult", tools={"lookup": FUNCTION})

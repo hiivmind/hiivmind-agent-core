@@ -1,5 +1,6 @@
 """The brief of a node run: its instructions in parts, and the tools it is offered (CTX-6, NODE-6a)."""
 
+import re
 from collections.abc import Mapping
 from importlib.resources import files
 
@@ -15,8 +16,18 @@ STAYING_ON_THE_TASK = "## Staying on the task"
 ROUTING = "## Routing"
 
 
+_TODO = re.compile(r"<!-- todo -->\n(.*?)<!-- /todo -->\n", re.DOTALL)
+
+
+def _todo_lines(text: str, offered: bool) -> str:
+    """The text with its lines about the work list, between `<!-- todo -->` and `<!-- /todo -->`, kept without the markers
+    when `todo` is offered, and dropped when it is not (design §3.1)."""
+    return _TODO.sub(r"\1" if offered else "", text)
+
+
 def _engine(offered: tuple[Verb, ...]) -> str:
-    """ENGINE.md with its verb list and its alone rule written from the verbs offered (CD-3)."""
+    """ENGINE.md with its verb list and its alone rule written from the verbs offered (CD-3), and its work-list lines only
+    where `todo` is offered."""
     verbs = "\n".join(f"- `{v.name}({', '.join(v.args.model_fields)})`: {v.meaning}" for v in offered)
     names = [v.name for v in offered if v.alone]
     if len(names) == 1:
@@ -30,7 +41,8 @@ def _engine(offered: tuple[Verb, ...]) -> str:
             f"{'either' if len(names) == 2 else 'one of them'} beside another call, none of the calls runs and you must "
             "send them again, separately."
         )
-    return _asset("ENGINE.md").replace("<!-- verbs -->", verbs).replace("<!-- alone -->", alone)
+    engine = _asset("ENGINE.md").replace("<!-- verbs -->", verbs).replace("<!-- alone -->", alone)
+    return _todo_lines(engine, any(v.name == "todo" for v in offered))
 
 
 def _asset(name: str) -> str:
@@ -91,7 +103,7 @@ def make_brief(
         ("engine: rules", rules.strip()),
         ("engine: inside a node", _section(engine, INSIDE_A_NODE)),
         *((("engine: staying on the task", _section(engine, STAYING_ON_THE_TASK)),) if session_mode else ()),
-        ("procedure conventions", _asset("PROCEDURES.md")),
+        ("procedure conventions", _todo_lines(_asset("PROCEDURES.md"), node.todo)),
         ("policy", instance.policy.strip()),
         (
             f"node file: {node.file}",

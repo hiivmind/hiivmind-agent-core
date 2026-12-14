@@ -54,7 +54,7 @@ async with agent_core.open("instance.yaml", backend=None, settings=(), params=No
 
 An instance is a directory with `instance.yaml` (name, entry, policy, backend, settings, servers, function tools), `topology.yaml` (the nodes, fragments and sequences), and the policy document.
 
-- **Nodes are files.** A node is one Markdown file with frontmatter (name, description, inputs, outputs, exits, allowed tools, preconditions) and numbered steps, named by its `path` in `topology.yaml`.
+- **Nodes are files.** A node is one Markdown file with frontmatter (name, description, inputs, outputs, exits, allowed tools, preconditions, `todo`) and numbered steps, named by its `path` in `topology.yaml`. The steps are written in the forms of [`AUTHORING.md`](src/agent_core/assets/AUTHORING.md), the guide for authors; a model is sent only their one-line legend, `PROCEDURES.md`.
 - **Includes.** Prose shared between nodes is an include: `{{include includes/safety.md}}` in a node's text, a file under the instance's `includes/`.
 - **The topology** names the sequences (a start, transitions on each node's outcome, checks before the first step), the fragments (a declared unit, walked as one step, with a fan-out), and the exits.
 - **Function tools** are `name: module:function` under `tools:`; MCP servers are under `servers:`; both are checked and listed to a node by name.

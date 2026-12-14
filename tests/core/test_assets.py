@@ -1,3 +1,4 @@
+import dataclasses
 from importlib.resources import files
 
 
@@ -10,7 +11,7 @@ def test_engine_document_is_self_contained_and_has_its_sections():              
     assert "# Engine rules" in text and "## Inside a node" in text and "http" not in text
     assert text.count("<!-- verbs -->") == 1 and text.count("<!-- alone -->") == 1   # rendered from the verbs (CD-3)
     assert "does not change while the run lasts" in text      # the procedure is filled once (TPL-4)
-    assert "session:" in text and "node:" in text             # the state shape, in YAML (ENG-2)
+    assert "### What you keep, and where" in text             # the three scopes, by who reads a value (WL-1)
 
 
 def test_a_jobs_brief_offers_its_five_verbs_and_no_session_section(instance):                # NODE-6a
@@ -36,18 +37,63 @@ def test_engine_document_lists_each_instance_slot_and_what_an_absent_one_means()
         assert "absent" in line, optional
 
 
-def test_procedure_conventions_name_each_convention():                                     # ENG-9a
+# Each form of the legend, by its `###` section in AUTHORING.md, and the words that mark its line in PROCEDURES.md.
+FORMS = {
+    "CALL": "`CALL <tool>`", "ASK": "`ASK \"<question>\"`", "STATE.set / STATE.get": "`STATE.set <name>`",
+    "TODO": "`TODO.set`", "EXIT": "`EXIT <outcome>`", "ask, enter and exit alone": "each go alone",
+    "IF … OTHERWISE": "`IF <value> <test>: <action>. OTHERWISE: <action>.`", "DECIDE": "`DECIDE <what>:`",
+    "FOR EACH": "`FOR EACH <name> IN <value>", "REPEAT": "`REPEAT steps <a>-<b> UNTIL <test>, AT MOST <n> times",
+    "go to step": "`go to step <n>`", "DISPLAY": "`DISPLAY \"<text>\"`", "VALIDATE": "`VALIDATE: <conditions>`",
+    "Error tables": "error table's row", "error: results": "begins with `error:`",
+    "not given and not set": "`not given` is an input", "Phases": "`## Phase <n>`",
+}
+
+
+def test_procedure_conventions_name_each_convention():                                     # ENG-9a, WL-11
     text = _doc("PROCEDURES.md")
-    conventions = {
-        "phases": "## Phase", "steps": "numbered steps", "verb calls": "**CALL.**", "ASK alone": "ASK, ENTER and EXIT stand alone",
-        "ENTER": "`ENTER <node>`", "EXIT": "**EXIT.**", "conditionals": "If ...", "go to step": "go to step",
-        "display templates": "DISPLAY", "validation": "VALIDATE", "error tables": "error table", "inputs not given": "not given",
-    }
-    for name, marker in conventions.items():
-        assert marker in text, name
-    assert "Do this once only" not in text
-    assert "are written forms in the procedure, not tools" in text and "not calls" in text   # the words are not tools
-    assert "node.count" not in text and "{{ input." in text
+    for form, marker in FORMS.items():
+        assert marker in text, form
+    assert "The capitalised forms are not tools" in text
+    assert "is not given" in text and "is above <n>" in text and "is an error" in text   # the fixed tests of IF
+
+
+def test_procedures_is_a_legend_of_one_line_per_form():                                    # design §3.1
+    text = _doc("PROCEDURES.md")
+    bullets = [line for line in text.splitlines() if line.startswith("- ")]
+    assert len(bullets) == len(FORMS) - 1   # phases are in the opening paragraph
+    assert "```" not in text and len(text.split()) <= 500
+
+
+def _sections(text: str, heading: str, level: str) -> list[str]:
+    part = text[text.index(f"\n{heading}\n"):]
+    end = part.find("\n## ", 1)
+    return [line.removeprefix(level).strip() for line in part[:end if end != -1 else len(part)].splitlines()
+            if line.startswith(level)]
+
+
+def test_authoring_explains_each_form_of_the_legend():                                     # design §3.1
+    assert _sections(_doc("AUTHORING.md"), "## The forms", "### ") == list(FORMS)
+
+
+def test_no_brief_is_sent_the_authoring_guide(instance):                                  # design §3.1
+    from support import FolderSource
+
+    from agent_core.core.brief import make_brief, make_routing_brief
+
+    guide = _doc("AUTHORING.md")
+    kept = guide[guide.index("\n## Where a value is kept\n"):]
+    lines = [line for line in kept[1:kept.find("\n## ", 1)].splitlines() if len(line) > 30]
+    plain = instance.nodes["plain"]
+    briefs = [
+        make_brief(instance, node, inputs={}, session={}, values={}, settings=None, resources=FolderSource(instance.root), tools={})[0]
+        for node in (plain, dataclasses.replace(plain, todo=True))
+    ]
+    briefs.append(make_routing_brief(instance, None)[0])
+    assert lines and not any(line in text for line in lines for text in briefs)
+
+
+def test_reads_not_given_is_gone():                                                        # backlog 56
+    assert all('reads "not given"' not in _doc(name) for name in ("ENGINE.md", "PROCEDURES.md"))
 
 
 def test_no_engine_document_calls_a_node_a_skill():                                          # LNG-1
