@@ -200,6 +200,29 @@ A procedure that says "Keep a list `X`, empty to begin with" mixes two of these.
 
 For example, `sources/update` keeps `sources_updated` as its output, and its todo list holds the sources chosen in step 4, its hand loop becoming `FOR EACH source IN the todo list`.
 
+### Handing a list on
+
+When one node finds the work and another does it, or when a node may be stopped part-way and carried on later, the list moves between them as a work list.
+
+- **The type.** An output declared `files: {type: work-list, description: …}` is checked at `EXIT` against the item list's shape. An input declared the same way is checked when the node starts: a malformed one fails the node `invalid_input`, before any model call. The procedure shows it as the list's lines (`Files: {{input.files}}.`), as a `todo` result would.
+- **The binding.** `todo: {from: files, to: files}` in the worker's front matter does two things:
+  - its todo list starts as the input `files`;
+  - when the run ends, whatever its outcome, the list is handed on in the output `files`, by code.
+
+  The model never writes the output: a list the model gives is replaced by the harness's. An item still in progress is handed on as `pending`, so the next run starts with it. Either key may be left out: `from` alone starts from an input and hands nothing on; `to` alone starts empty.
+- **Carrying on.** A later node, or a later run of the same node, given that output, starts with its finished items already marked. Its procedure works only what is left.
+
+```yaml
+# find: finds the work                        # work: does it
+outputs:                                       inputs:
+  files: {type: work-list}                       files: {type: work-list}
+                                               outputs:
+                                                 files: {type: work-list}
+                                               todo: {from: files, to: files}
+```
+
+Not this: an output of `type: array` that the next node's procedure rebuilds into a todo list by hand. The model then copies every item through its context, and a run stopped part-way hands nothing on.
+
 ## The boundary
 
 - The model follows the pseudocode; code does not parse it (P1). A form is a convention for the model, not syntax for an interpreter.
