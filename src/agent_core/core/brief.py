@@ -44,9 +44,14 @@ def _section(text: str, heading: str) -> str:
     return text[start:end if end != -1 else len(text)].strip()
 
 
+def _verbs(node: NodeDef) -> tuple[Verb, ...]:
+    """The verbs a job's node run is offered: `todo` only to a node whose front matter has `todo: true` (WL-10)."""
+    return tuple(v for v in VERBS if v.in_job and (v.name != "todo" or node.todo))
+
+
 def offer(node: NodeDef, tools: Mapping[str, ToolSpec]) -> tuple[ToolSpec, ...]:
-    """The tools a node run is offered: the job's verbs, then the node's `allowed-tools` in order (NODE-6a)."""
-    return (*(verb_spec(v) for v in VERBS if v.in_job), *(tools[tool] for tool in node.allowed_tools))
+    """The tools a node run is offered: its verbs, then the node's `allowed-tools` in order (NODE-6a)."""
+    return (*(verb_spec(v) for v in _verbs(node)), *(tools[tool] for tool in node.allowed_tools))
 
 
 def make_brief(
@@ -71,7 +76,7 @@ def make_brief(
     for tool in node.allowed_tools:
         if tool not in tools:
             raise ValueError(f"`{name}` declares the tool `{tool}`, which no tool source offers")
-    engine = _engine(tuple(v for v in VERBS if v.in_job))
+    engine = _engine(_verbs(node))
     rules = engine.split(INSIDE_A_NODE, 1)[0]
     procedure = render(
         node.body,

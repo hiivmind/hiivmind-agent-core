@@ -36,6 +36,7 @@ _NATIVE = {
     Feature.F21: "the core builds the brief; the backend passes it as `system_prompt`",
     Feature.F7: "`AsyncSqliteSaver` in the run directory: a unit in flight resumes from its checkpoint, invoked with no input",
     Feature.F16: "`StateGraph`, `Send`: a fragment compiles to a graph, its fan-out is `Send` to a worker node",
+    Feature.F25: "the `todos` field of the `node` graph-state channel, written by the `todo` verb's `Command`; checkpointed with the unit (F7)",
 }
 
 FEATURES: Matrix = {

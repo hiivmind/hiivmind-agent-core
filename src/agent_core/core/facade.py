@@ -261,7 +261,7 @@ class _Run:
                 raise ValueError(f"`{node}` declares the tool `{tool}`, which no tool source offers")
         entry = session.unit(thread) if session is not None else None
         facts = copy.deepcopy(session.facts) if session is not None else {}
-        state = NodeState(inputs=dict(inputs), values={}, outputs={}, session=facts, rejections=0, ending=None)
+        state = NodeState(inputs=dict(inputs), values={}, outputs={}, session=facts, rejections=0, ending=None, todos=[])
         try:
             if entry is not None and "checked" in entry and "instructions" not in entry:
                 writes = entry["checked"]   # the routing run or the menu made the checks (design §3.3)

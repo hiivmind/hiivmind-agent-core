@@ -39,6 +39,7 @@ _HELPERS = {
     Feature.F16: "the walk",
     Feature.F18: "core policy",
     Feature.F21: "the brief",
+    Feature.F25: "`NodeState.todos` in memory; a unit in flight runs again from its start, and so does its list (F7)",
 }
 _NOT_BUILT = {
     **dict.fromkeys(

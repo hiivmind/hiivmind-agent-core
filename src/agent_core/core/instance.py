@@ -41,6 +41,7 @@ class NodeDef:
     context: str
     body: str
     shows: tuple[str, ...]            # the outputs told to the person when the node ends (SHOW-1, SHOW-2)
+    todo: bool                        # it keeps a todo list, and is offered the `todo` verb (WL-10)
     # The checks of the outputs `exit` carries, built once here (JOB-7a, CD-11): with `done`, and with another outcome,
     # which may carry a `reason` and need not give every output.
     outputs_on_done: Draft202012Validator = field(compare=False, repr=False)
@@ -169,6 +170,7 @@ def _node(resources: ResourceSource, name: str, file: str) -> NodeDef:
         context=front.get("context", "none"),
         body=body,
         shows=shows,
+        todo=front.get("todo", False),
         outputs_on_done=_outputs(outputs, done=True),
         outputs_otherwise=_outputs(outputs, done=False),
     )

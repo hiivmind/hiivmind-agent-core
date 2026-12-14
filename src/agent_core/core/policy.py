@@ -8,7 +8,7 @@ import copy
 import json
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError, WithJsonSchema
 
@@ -16,6 +16,7 @@ from agent_core.contracts.errors import ToolError
 from agent_core.contracts.events import EventSink, NodeEnded
 from agent_core.contracts.person import Person, Question
 from agent_core.contracts.policy import CallResult, Ending, NodeState, Review, StateUpdate
+from agent_core.contracts.worklist import Item, Status, lines
 from agent_core.contracts.resources import ResourceSource
 from agent_core.contracts.tools import ToolSource
 from agent_core.contracts.unit import UnitResult
@@ -61,13 +62,17 @@ def together(names: Iterable[str]) -> str:
 def review_calls(calls: Sequence[ToolCall], offered: frozenset[str], ended: bool) -> Review:
     """The response rules, written once for a node run and the routing run (P22): after the run has ended nothing runs
     (CTL-7); an alone verb beside another call refuses them all (VERB-6a, VERB-6b); a call not offered is refused
-    (NODE-6b)."""
+    (NODE-6b); two `todo` calls are both refused, for each would change the list as it was before the response (CTL-5)."""
     if ended:
         return Review({c.id: "not run: the node run has ended" for c in calls})
     if len(calls) > 1 and any(c.name in _BY_NAME and _BY_NAME[c.name].alone for c in calls):
         refusal = together(v.name for v in VERBS if v.alone and v.name in offered)
         return Review({c.id: refusal for c in calls})
-    return Review({c.id: f"refused: `{c.name}` is not declared by the node that is running" for c in calls if c.name not in offered})
+    refused = {c.id: f"refused: `{c.name}` is not declared by the node that is running" for c in calls if c.name not in offered}
+    todos = [c for c in calls if c.name == "todo" and c.id not in refused]
+    if len(todos) > 1:
+        refused.update({c.id: "error: send one todo call per response" for c in todos})
+    return Review(refused)
 
 
 def argument_errors(name: str, error: ValidationError) -> str:
@@ -270,6 +275,42 @@ async def _load(policy: NodePolicy, args: dict, state: NodeState) -> CallResult:
         return CallResult(f"error: {e}", error=True)
 
 
+def _changed(op: str, given: list[dict], items: list[Item]) -> list[Item] | str:
+    """The list after the call, or what is wrong with the call (design §3.3)."""
+    if op == "update":
+        new = [copy.deepcopy(item) for item in items]
+        where = {item["id"]: n for n, item in enumerate(new)}
+        for each in given:
+            if each["id"] not in where:
+                return f"the todo list has no item `{each['id']}`"
+            new[where[each["id"]]].update({k: v for k, v in each.items() if k != "id" and v is not None})  # type: ignore[typeddict-item]
+    else:
+        fresh: list[Item] = []
+        for each in given:
+            if each["content"] is None:
+                return f"the item `{each['id']}` needs `content`"
+            item = Item(id=each["id"], content=each["content"], status=each["status"] or "pending")
+            item.update({k: each[k] for k in ("note", "data") if each[k] is not None})  # type: ignore[typeddict-item]
+            fresh.append(item)
+        held = {item["id"] for item in items}
+        if op == "add" and (already := next((i["id"] for i in fresh if i["id"] in held), None)) is not None:
+            return f"the todo list already has an item `{already}`"
+        new = fresh if op == "set" else [*copy.deepcopy(items), *fresh]
+    ids = [item["id"] for item in new]
+    if (twice := next((i for n, i in enumerate(ids) if i in ids[:n]), None)) is not None:
+        return f"the item id `{twice}` is given twice"
+    if sum(item["status"] == "in_progress" for item in new) > 1:
+        return "only one item may be in progress at a time"
+    return new
+
+
+async def _todo(policy: NodePolicy, args: dict, state: NodeState) -> CallResult:
+    new = _changed(args["op"], args["items"], state.get("todos") or [])
+    if isinstance(new, str):
+        return CallResult(f"error: {new}; nothing changed", error=True)
+    return CallResult(lines(new), update=StateUpdate(todos=new))
+
+
 async def _exit(policy: NodePolicy, args: dict, state: NodeState) -> CallResult:
     outcome, outputs = args.get("outcome"), args.get("outputs") or {}
     definition = policy.definition
@@ -325,6 +366,19 @@ class LoadArgs(BaseModel):
     path: str
 
 
+class TodoItemArgs(BaseModel):
+    id: str
+    content: str | None = None
+    status: Status | None = None
+    note: str | None = None
+    data: _Object | None = None
+
+
+class TodoArgs(BaseModel):
+    op: Literal["set", "add", "update"]
+    items: list[TodoItemArgs]
+
+
 @dataclass(frozen=True)
 class Verb:
     """A verb of the harness, declared once: its tool spec, its line in the engine document and its body (CD-1)."""
@@ -356,6 +410,10 @@ VERBS: tuple[Verb, ...] = (
     Verb("state_get", StateGetArgs, "Read a recorded value by name.",
          "read a recorded fact. The result is the value, or `not set`.",
          alone=False, in_job=True, checked=True, body=_state_get),
+    Verb("todo", TodoArgs,
+         "Keep your work list: `set` it, `add` items, or `update` items by id. The result is the list.",
+         "keep your work list: the items this node works through, and how far each has got. The result is the list.",
+         alone=False, in_job=True, checked=True, body=_todo),
     Verb("load", LoadArgs, "Read a file of the instance and return its text.",
          "read a file of the instance and get its text.",
          alone=False, in_job=True, checked=True, body=_load),
