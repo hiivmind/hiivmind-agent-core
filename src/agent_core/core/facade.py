@@ -48,6 +48,7 @@ from agent_core.contracts.walk import WalkResult
 from agent_core.core.brief import make_brief, offer
 from agent_core.core.checks import undeclared_inputs, unknown_inputs, unmet_check
 from agent_core.core.declared import resolve
+from agent_core.core.core_settings import CoreSettings
 from agent_core.core.events import EventHub
 from agent_core.core.functions import FunctionTool, describe, import_declared
 from agent_core.core.instance import Instance, InstanceError, load_instance
@@ -261,7 +262,7 @@ class _Run:
                 raise ValueError(f"`{node}` declares the tool `{tool}`, which no tool source offers")
         entry = session.unit(thread) if session is not None else None
         facts = copy.deepcopy(session.facts) if session is not None else {}
-        state = NodeState(inputs=dict(inputs), values={}, outputs={}, session=facts, rejections=0, ending=None)
+        state = NodeState(inputs=dict(inputs), values={}, outputs={}, session=facts, rejections=0, ending=None, todos=[])
         try:
             if entry is not None and "checked" in entry and "instructions" not in entry:
                 writes = entry["checked"]   # the routing run or the menu made the checks (design §3.3)
@@ -549,6 +550,10 @@ class _Events:
         self._h.require(Feature.F15)
         return self._h.hub.record()
 
+    def listen(self, callback: Callable[[Event], None]) -> None:
+        self._h.require(Feature.F15)
+        self._h.hub.listen(callback)
+
 
 class _Extensions:
     def __init__(self, harness: Harness):
@@ -606,6 +611,7 @@ class Harness:
         self._secret = secret_params(given, classes)
         self.params = masked(given, self._secret)   # as the record keeps them (SET-11)
         self.instance_settings()   # now: a bad one stops `open`
+        self.todo_display: str = retrieve(self.recipe, CoreSettings).TODO_DISPLAY   # how much a front end shows (WL-9)
         self.attended = person not in (None, "nobody", "printer")   # neither answers a question
         self.hub = EventHub()
         self.person_lock = asyncio.Lock()
@@ -644,9 +650,9 @@ class Harness:
             raise RunCannotStart(str(e)) from e
 
     def classes(self, every: bool = False) -> list[type]:
-        """The settings classes a param may go to: the instance's, the default backend's, and each registered backend's;
-        with `every`, also each backend the registry can import, so that the answer does not depend on what this process
-        imported before (SET-10). No backend is made for this."""
+        """The settings classes a param may go to: the core's, the instance's, the default backend's, and each registered
+        backend's; with `every`, also each backend the registry can import, so that the answer does not depend on what this
+        process imported before (SET-10). No backend is made for this."""
         own = instance_class(self.instance)
         try:
             _, default = registered_backend(self.backend_name, self.held["backend"])
@@ -657,7 +663,7 @@ class Harness:
                 with contextlib.suppress(BackendNotInstalled):
                     registered_backend(name, self.held["backend"])
         found = {**REGISTERED_BACKENDS, **self.held["backend"]}.values()
-        return list(dict.fromkeys([*([own] if own is not None else []), default, *(s for _, s in found)]))
+        return list(dict.fromkeys([CoreSettings, *([own] if own is not None else []), default, *(s for _, s in found)]))
 
     def instance_settings(self) -> object | None:
         """The instance's settings from the recipe (SET-7), or None when the instance declares none."""

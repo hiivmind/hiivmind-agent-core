@@ -54,6 +54,9 @@
       "items": {
         "type": "string"
       }
+    },
+    "todo": {
+      "type": "boolean"
     }
   }
 }

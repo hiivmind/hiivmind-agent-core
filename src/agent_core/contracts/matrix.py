@@ -35,6 +35,7 @@ class Feature(Enum):
     F22 = ("F22", "skills")
     F23 = ("F23", "sub-agents")
     F24 = ("F24", "call limits")
+    F25 = ("F25", "work lists")
 
     def __new__(cls, id: str, title: str) -> Feature:
         member = object.__new__(cls)

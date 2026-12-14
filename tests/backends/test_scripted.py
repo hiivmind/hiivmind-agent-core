@@ -78,7 +78,7 @@ def test_the_matrix_holds_an_entry_for_every_feature_and_builds_what_it_declares
     matrix = ScriptedBackend(ScriptedSettings()).features()
     assert set(matrix) == set(Feature)
     helpers = {f.id for f, e in matrix.items() if e.state == "helper"}
-    assert helpers == {"F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F11", "F15", "F16", "F17", "F18", "F21"}
+    assert helpers == {"F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F11", "F15", "F16", "F17", "F18", "F21", "F25"}
     assert matrix[Feature.F7] == Entry(
         "helper", "macro resume by the core's journal; a unit in flight runs again from its start"
     )
@@ -139,3 +139,21 @@ async def test_each_response_is_given_to_the_policy_once_before_its_calls_run(tm
     policy = Replying(None)
     await with_scripts(tmp_path, n=[[["a", {}], ["b", {}]], "done"]).run_node(unit_of(policy))
     assert policy.seen == [("responded", 2), ("call", "a"), ("call", "b"), ("responded", 0)]
+
+
+class Ids(Replying):
+    def __init__(self, label):
+        super().__init__()
+        self.label, self.ids = label, []
+
+    async def call(self, call, state):
+        self.ids.append(call.id)
+        return CallResult("ok")
+
+
+async def test_a_unit_run_again_makes_the_same_call_ids(tmp_path):   # final review 3: a todo entry's op is not added twice
+    backend = with_scripts(tmp_path, n=[[["a", {}], ["b", {}]], [["c", {}]]])
+    first, again = Ids("n#1"), Ids("n#2")   # a continued unit starts a node run with a new number
+    await backend.run_node(unit_of(first))
+    await backend.run_node(unit_of(again))
+    assert first.ids == again.ids and len(set(first.ids)) == 3

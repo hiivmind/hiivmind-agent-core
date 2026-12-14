@@ -54,7 +54,7 @@ async with agent_core.open("instance.yaml", backend=None, settings=(), params=No
 
 An instance is a directory with `instance.yaml` (name, entry, policy, backend, settings, servers, function tools), `topology.yaml` (the nodes, fragments and sequences), and the policy document.
 
-- **Nodes are files.** A node is one Markdown file with frontmatter (name, description, inputs, outputs, exits, allowed tools, preconditions) and numbered steps, named by its `path` in `topology.yaml`.
+- **Nodes are files.** A node is one Markdown file with frontmatter (name, description, inputs, outputs, exits, allowed tools, preconditions, `todo`) and numbered steps, named by its `path` in `topology.yaml`. The steps are written in the forms of [`AUTHORING.md`](src/agent_core/assets/AUTHORING.md), the guide for authors; a model is sent only their one-line legend, `PROCEDURES.md`.
 - **Includes.** Prose shared between nodes is an include: `{{include includes/safety.md}}` in a node's text, a file under the instance's `includes/`.
 - **The topology** names the sequences (a start, transitions on each node's outcome, checks before the first step), the fragments (a declared unit, walked as one step, with a fan-out), and the exits.
 - **Function tools** are `name: module:function` under `tools:`; MCP servers are under `servers:`; both are checked and listed to a node by name.
@@ -160,6 +160,8 @@ agent-core job instance.yaml lookup_then_count --input name=alpha
 
 The command opens the harness with the terminal as the person when standard input is a terminal and `--no-ask` is not given, and with nobody otherwise. It prints `run <id>` first, runs the sequence, and writes `record.json` in the run directory: the run id, its end state (`done`, `stopped` or `failed`), its steps in order, its final facts, the summary, the failures and a note for each node run of this process. The exit code is `0` when the sequence ended `done` or `stopped`, `1` when it ended `failed` or the run raised, and `2` when the run could not start (one line, `error: ...`, is printed). A job is started by whatever the host provides (cron, a systemd timer, CI); the core has no scheduler.
 
+A node whose front matter has `todo: true` keeps a todo list with the `todo` verb. `--param TODO_DISPLAY=progress` prints a line such as `count: 1 of 2 done (a)` each time an item is finished; `TODO_DISPLAY=list` prints the whole list at each change; `off`, the default, prints nothing of it. The record keeps each node run's last list, at any level.
+
 Each step is recorded by DBOS in `journal.sqlite` beside the run directories. A run is resumed only when `--resume` names it. Resuming a run that finished returns its result; resuming a run that raised raises its error again, and `--rerun-from` that step is the way on.
 
 ## `agent-core run`
@@ -180,6 +182,7 @@ agent-core run instance.yaml --resume session-20261125T102000Z-d4e5f6
 - **In a node.** What the model says is shown as it says it, and when it stops without a call the person's reply goes back to it. A node is not offered `enter`: a request outside it is declined, and its question asked again. Its `context` line (`none`, `all` or `summary`) says what it is handed of the conversation so far.
 - **Leaving and resuming.** End of input (Ctrl-D) at any prompt saves the session and prints how to resume it. A stopped process (Ctrl-C, a kill) loses nothing either, since each change is saved as it is made. A session is kept in `<runs>/<session id>/`: `session.json`, the node runs' checkpoints, and `record.json`, the record of the last process's part. On resume a question that was waiting is asked again; on LangGraph the node carries on from its checkpoint, on the scripted backend it runs again from its start. A session that ended is not resumed.
 - **A tool server that cannot be reached** is told to the person, and their reply makes the call again.
+- **A node's todo list** is shown at the `TODO_DISPLAY` level, as for `agent-core job`. Each change is kept in the transcript, and is not handed to a model.
 - **A provider's refusal**, or a provider still down after the backend's retries, stops the work where it is: the person is told why, then `Send a message to try again.` Their next message only tries again: it is not routed, and the work carries on from the step that failed (a stopped routing run routes the same turn again). Ending input there saves the session, with its record. Inside a fragment, an item the provider refuses fails, as in a job.
 - **An error the session raises** is told to the person. The process that hit it exits `1`, and the next process to start carries the session on once. If that recovery raises too, the session waits for a message instead of being carried on at every start.
 - **Improvisation** (diversions to a temporary node) is not built yet: a topology that turns it on is refused when a session starts.

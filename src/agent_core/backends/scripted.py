@@ -39,6 +39,7 @@ _HELPERS = {
     Feature.F16: "the walk",
     Feature.F18: "core policy",
     Feature.F21: "the brief",
+    Feature.F25: "`NodeState.todos` in memory; a unit in flight runs again from its start, and so does its list (F7)",
 }
 _NOT_BUILT = {
     **dict.fromkeys(
@@ -135,7 +136,7 @@ class ScriptedBackend:
             said, calls = "", []
             for name, args in step:
                 made += 1
-                calls.append(ToolCall(f"{policy.label}-{made}", name, args))
+                calls.append(ToolCall(f"{policy.node}-{made}", name, args))   # the same on a run again: a todo op is one (WL-9)
             response = ModelResponse("", tuple(calls))
             events.emit(ModelResponded(policy.label, response))
             await policy.responded(response, state)  # before any call of it runs (SS-7); a reply is only for a stop

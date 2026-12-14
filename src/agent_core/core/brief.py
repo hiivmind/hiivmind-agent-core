@@ -1,5 +1,6 @@
 """The brief of a node run: its instructions in parts, and the tools it is offered (CTX-6, NODE-6a)."""
 
+import re
 from collections.abc import Mapping
 from importlib.resources import files
 
@@ -15,8 +16,18 @@ STAYING_ON_THE_TASK = "## Staying on the task"
 ROUTING = "## Routing"
 
 
+_TODO = re.compile(r"<!-- todo -->\n(.*?)<!-- /todo -->\n", re.DOTALL)
+
+
+def _todo_lines(text: str, offered: bool) -> str:
+    """The text with its lines about the work list, between `<!-- todo -->` and `<!-- /todo -->`, kept without the markers
+    when `todo` is offered, and dropped when it is not (design §3.1)."""
+    return _TODO.sub(r"\1" if offered else "", text)
+
+
 def _engine(offered: tuple[Verb, ...]) -> str:
-    """ENGINE.md with its verb list and its alone rule written from the verbs offered (CD-3)."""
+    """ENGINE.md with its verb list and its alone rule written from the verbs offered (CD-3), and its work-list lines only
+    where `todo` is offered."""
     verbs = "\n".join(f"- `{v.name}({', '.join(v.args.model_fields)})`: {v.meaning}" for v in offered)
     names = [v.name for v in offered if v.alone]
     if len(names) == 1:
@@ -30,7 +41,8 @@ def _engine(offered: tuple[Verb, ...]) -> str:
             f"{'either' if len(names) == 2 else 'one of them'} beside another call, none of the calls runs and you must "
             "send them again, separately."
         )
-    return _asset("ENGINE.md").replace("<!-- verbs -->", verbs).replace("<!-- alone -->", alone)
+    engine = _asset("ENGINE.md").replace("<!-- verbs -->", verbs).replace("<!-- alone -->", alone)
+    return _todo_lines(engine, any(v.name == "todo" for v in offered))
 
 
 def _asset(name: str) -> str:
@@ -44,9 +56,14 @@ def _section(text: str, heading: str) -> str:
     return text[start:end if end != -1 else len(text)].strip()
 
 
+def _verbs(node: NodeDef) -> tuple[Verb, ...]:
+    """The verbs a job's node run is offered: `todo` only to a node whose front matter has `todo: true` (WL-10)."""
+    return tuple(v for v in VERBS if v.in_job and (v.name != "todo" or node.todo))
+
+
 def offer(node: NodeDef, tools: Mapping[str, ToolSpec]) -> tuple[ToolSpec, ...]:
-    """The tools a node run is offered: the job's verbs, then the node's `allowed-tools` in order (NODE-6a)."""
-    return (*(verb_spec(v) for v in VERBS if v.in_job), *(tools[tool] for tool in node.allowed_tools))
+    """The tools a node run is offered: its verbs, then the node's `allowed-tools` in order (NODE-6a)."""
+    return (*(verb_spec(v) for v in _verbs(node)), *(tools[tool] for tool in node.allowed_tools))
 
 
 def make_brief(
@@ -71,7 +88,7 @@ def make_brief(
     for tool in node.allowed_tools:
         if tool not in tools:
             raise ValueError(f"`{name}` declares the tool `{tool}`, which no tool source offers")
-    engine = _engine(tuple(v for v in VERBS if v.in_job))
+    engine = _engine(_verbs(node))
     rules = engine.split(INSIDE_A_NODE, 1)[0]
     procedure = render(
         node.body,
@@ -86,7 +103,7 @@ def make_brief(
         ("engine: rules", rules.strip()),
         ("engine: inside a node", _section(engine, INSIDE_A_NODE)),
         *((("engine: staying on the task", _section(engine, STAYING_ON_THE_TASK)),) if session_mode else ()),
-        ("procedure conventions", _asset("PROCEDURES.md")),
+        ("procedure conventions", _todo_lines(_asset("PROCEDURES.md"), node.todo)),
         ("policy", instance.policy.strip()),
         (
             f"node file: {node.file}",

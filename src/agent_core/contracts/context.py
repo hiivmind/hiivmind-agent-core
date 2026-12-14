@@ -41,13 +41,13 @@ def _note(entry: Mapping) -> str:
 
 def transcript_handover(transcript: Sequence[Mapping]) -> tuple[Message, ...]:
     """The transcript as hand-over items: what the person said as `user`, what they were told as `agent`, and each node or
-    sequence run as a `user` note from the harness. One that would open with the agent opens with a note, so that every
-    provider accepts it (design §8.3)."""
+    sequence run as a `user` note from the harness. A `todo` entry, a work list's change, is left out (WL-9). One that
+    would open with the agent opens with a note, so that every provider accepts it (design §8.3)."""
     handed = [
         Message("user", entry["user"]) if "user" in entry
         else Message("agent", entry["agent"]) if "agent" in entry
         else Message("user", _note(entry))
-        for entry in transcript
+        for entry in transcript if "todo" not in entry
     ]
     if handed and handed[0].kind == "agent":
         handed.insert(0, Message("user", OPENING_NOTE))

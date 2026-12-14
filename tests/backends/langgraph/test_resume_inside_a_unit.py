@@ -6,6 +6,7 @@ process after a `state_set`. The resume is made in this process, so that the eve
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -61,6 +62,43 @@ async def test_a_fragment_resumes_inside_its_running_node_with_its_values(script
     assert [e.text for e in events if isinstance(e, ToolReturned) and e.call.name == "state_get"] == ['"red"']   # the value came back
     [step] = result.steps   # the fragment is one macro step, with its inner steps listed
     assert (step["name"], step["outcome"], [s["name"] for s in step["steps"]]) == ("single", "done", ["lookup", "count"])
+
+
+async def test_a_todo_list_survives_a_continue(tmp_path, monkeypatch):   # WL-3: the list rides the unit's checkpoint (F7)
+    instance = tmp_path / "instance"
+    shutil.copytree(INSTANCE.parent, instance, ignore=shutil.ignore_patterns("__pycache__"))
+    node = instance / "nodes" / "count.md"
+    node.write_text(node.read_text().replace("allowed-tools: [shell__run, crash_once]\n", "allowed-tools: [shell__run, crash_once]\ntodo: true\n", 1))
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    steps = {
+        "lookup": SCRIPTS["lookup"],
+        "count": [
+            [["todo", {"op": "set", "items": [{"id": "a", "content": "A"}, {"id": "b", "content": "B"}]}]],
+            [["todo", {"op": "update", "items": [{"id": "a", "status": "done"}]}]],
+            {"crash": True},
+            [["todo", {"op": "update", "items": [{"id": "b", "status": "in_progress"}]}]],
+            [["exit", {"outcome": "done", "outputs": {"total": 1}}]],
+        ],
+    }
+    for name, script in steps.items():
+        (scripts / f"{name}.json").write_text(json.dumps(script))
+    monkeypatch.setenv("AGENT_CORE_LANGGRAPH_MODEL", f"script:{scripts}")
+    run = tmp_path / "runs" / RUN_ID
+    died = subprocess.run(
+        [sys.executable, "-c", JOB, str(CONFORMANCE), "job", str(instance / "instance.yaml"), "singles", "--backend", "langgraph",
+         "--run-dir", str(run), "--input", "name=alpha"],
+        env=os.environ, capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL,
+    )
+    assert died.returncode != 0 and list(scripts.glob("count.*.progress.json")), died.stderr[-2000:]
+
+    async with agent_core.open(instance / "instance.yaml", backend="langgraph", runs=tmp_path / "runs",
+                               params={"MODEL": f"script:{scripts}"}) as harness:
+        result = await harness.sequences.resume(RUN_ID)
+        events = harness.events.record()
+    assert result.end == "done"
+    [after] = [e.text for e in events if isinstance(e, ToolReturned) and e.call.name == "todo"]
+    assert after == "todo list (1 of 2 done):\n[done] a: A\n[in progress] b: B"
 
 
 SECOND_RUN = "import sys; sys.path.insert(0, sys.argv[1]); import script_model, elsewhere, asyncio; import agent_core.backends.langgraph.fragments as f; f.RETRY_PAUSE = 0; asyncio.run(elsewhere.main(*sys.argv[2:]))"

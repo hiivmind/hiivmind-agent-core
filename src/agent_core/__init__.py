@@ -12,6 +12,8 @@ _EXPORTS = {
     "ToolServerError": "agent_core.contracts.errors",
     "Outcome": "agent_core.contracts.values",
     "Question": "agent_core.contracts.person",
+    "WorkListChanged": "agent_core.contracts.events",
+    "displayed": "agent_core.contracts.worklist",
     "new_run_id": "agent_core.core.facade",
     "open": "agent_core.core.facade",
     "shutdown": "agent_core.core.facade",

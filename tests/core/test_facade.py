@@ -950,6 +950,24 @@ async def test_a_resume_with_nothing_stored_uses_the_flags_alone(toy, tmp_path):
     assert h.instance_settings().CORPUS_REPO == "example/corpus-alpha"
 
 
+async def test_a_param_todo_display_is_taken_and_kept_on_resume(toy, tmp_path):                # SET-13, WL-9
+    toy(PLAIN)
+    h = agent_core.open(FIXTURE / "instance.yaml", backend="toy", runs=tmp_path / "runs", settings=[ALPHA],
+                        params={"TODO_DISPLAY": "progress"})
+    h.keep_recipe("r1")
+    resumed = agent_core.open(FIXTURE / "instance.yaml", backend="toy", runs=tmp_path / "runs", resume="r1")
+    plain = agent_core.open(FIXTURE / "instance.yaml", backend="toy", runs=tmp_path / "runs", settings=[ALPHA])
+    assert (h.todo_display, resumed.todo_display, plain.todo_display) == ("progress", "progress", "off")
+
+
+async def test_an_unknown_level_stops_open_with_one_line(toy, tmp_path):
+    toy(PLAIN)
+    with pytest.raises(RunCannotStart) as e:
+        agent_core.open(FIXTURE / "instance.yaml", backend="toy", runs=tmp_path / "runs", settings=[ALPHA],
+                        params={"TODO_DISPLAY": "loud"})
+    assert str(e.value) == "settings: missing or invalid: TODO_DISPLAY"
+
+
 async def test_a_resume_whose_stored_file_is_gone_says_so_in_one_line(toy, tmp_path):          # Review Focus 5
     toy(PLAIN)
     gone = tmp_path / "gone.yaml"

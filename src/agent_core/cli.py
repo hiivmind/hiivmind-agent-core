@@ -13,7 +13,7 @@ import argparse
 import asyncio
 import sys
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import agent_core
@@ -68,6 +68,8 @@ async def _job(args: argparse.Namespace) -> int:
             args.instance, backend=args.backend, settings=args.settings, params=dict(args.param),
             person="terminal" if attended else "printer", runs=runs, resume=args.resume,   # SHOW-2: shown outputs printed
         ) as harness:
+            if harness.todo_display != "off":   # each change of a node's todo list, as it comes (WL-9)
+                harness.events.listen(_show_changes(harness.todo_display))
             if args.rerun_from:
                 print(f"run {run_id} (from {args.rerun_from[0]}, step {args.rerun_from[1]})", flush=True)
                 result = await harness.sequences.rerun(*args.rerun_from, new_run_id=run_id, name=args.name, run_dir=run_dir)
@@ -92,12 +94,24 @@ async def _job(args: argparse.Namespace) -> int:
     return 1 if result.end == "failed" else 0
 
 
+def _show_changes(level: str) -> Callable[[object], None]:
+    """A listener that prints each change of a todo list at `level`, as it comes."""
+
+    def show(event: object) -> None:
+        if isinstance(event, agent_core.WorkListChanged):
+            for line in agent_core.displayed(vars(event), level):
+                print(line, flush=True)
+
+    return show
+
+
 class _Shown:
     """What the person has been shown of a session's transcript: what the agent said, each question with its unit's label,
-    and `> ` when the session waits for them. What they typed is on their terminal already."""
+    each change of a todo list at the `TODO_DISPLAY` level, and `> ` when the session waits for them. What they typed is on
+    their terminal already."""
 
-    def __init__(self, sessions, session_id: str, after: int):
-        self._sessions, self._id, self.after = sessions, session_id, after
+    def __init__(self, sessions, session_id: str, after: int, level: str = "off"):
+        self._sessions, self._id, self.after, self._level = sessions, session_id, after, level
         self.prompted = False
 
     def show(self) -> str:
@@ -110,6 +124,9 @@ class _Shown:
                 self._print(f"[{agent_core.Question(entry['agent'], **about).label}] {entry['agent']}")
             elif "agent" in entry:
                 self._print(entry["agent"])
+            elif "todo" in entry:
+                for line in agent_core.displayed(entry["todo"], self._level):
+                    self._print(line)
         if status == "listening":
             self.prompt()
         return status
@@ -137,11 +154,11 @@ def _typed(loop: asyncio.AbstractEventLoop, lines: asyncio.Queue) -> None:
     loop.call_soon_threadsafe(lines.put_nowait, None)
 
 
-async def _terminal(sessions, session_id: str, after: int):
+async def _terminal(sessions, session_id: str, after: int, level: str = "off"):
     """Put each line typed in the session's inbox while printing what it says, until the input ends or the session does;
     then every session in the process is told its person has gone, and rests (runtime design §3.3): the session's result,
     or None when no task ran it in this process. What a session raised is raised."""
-    shown, lines = _Shown(sessions, session_id, after), asyncio.Queue()
+    shown, lines = _Shown(sessions, session_id, after, level), asyncio.Queue()
     threading.Thread(target=_typed, args=(asyncio.get_running_loop(), lines), daemon=True).start()
     status = None
     while (now := shown.show()) != "ended":
@@ -188,7 +205,7 @@ async def _run(args: argparse.Namespace) -> int:
                 after = said[-1] + 1 if said else 0   # what was said since the person last spoke
             else:
                 sessions.open(args.name, session_id=session_id)
-            result = await _terminal(sessions, session_id, after)
+            result = await _terminal(sessions, session_id, after, harness.todo_display)
     except agent_core.RunCannotStart as e:
         print(f"error: {e}", flush=True)
         return 2

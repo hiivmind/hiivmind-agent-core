@@ -67,6 +67,7 @@ class NodeNote:
     model_calls: int = 0
     usage: Usage = field(default_factory=lambda: Usage(0, 0, 0))
     requests: tuple[tuple[tuple[str, int], ...], ...] = ()   # each model request: its parts' kind and length in characters, never their content
+    todos: tuple[dict, ...] | None = None   # the node run's todo list as it last was (WL-9); None if it kept none
 
 
 @dataclass(frozen=True)

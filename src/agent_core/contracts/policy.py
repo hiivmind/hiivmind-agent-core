@@ -3,9 +3,10 @@ from __future__ import annotations
 import copy
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Protocol, TypedDict
+from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict
 
 from .values import HarnessReason, Message, ModelResponse, ToolCall, ToolSpec
+from .worklist import Item
 
 if TYPE_CHECKING:
     from .unit import UnitResult
@@ -18,6 +19,7 @@ class NodeState(TypedDict):
     session: dict
     rejections: int
     ending: dict | None
+    todos: NotRequired[list[Item]]   # the node's todo list (WL-2); absent from a state checkpointed before it existed
 
 
 @dataclass(frozen=True)
@@ -36,6 +38,7 @@ class StateUpdate:
     session: dict = field(default_factory=dict)
     rejected: bool = False
     ending: Ending | None = None
+    todos: list[Item] | None = None   # the whole new list; None: unchanged
 
 
 @dataclass(frozen=True)
@@ -60,6 +63,8 @@ def merge(state: NodeState, update: StateUpdate) -> NodeState:
         e = update.ending
         new["ending"] = {"outcome": e.outcome, "outputs": copy.deepcopy(e.outputs), "reason": e.reason,
                          "detail": copy.deepcopy(e.detail)}
+    if update.todos is not None:
+        new["todos"] = copy.deepcopy(update.todos)
     return new
 
 

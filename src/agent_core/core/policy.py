@@ -8,14 +8,15 @@ import copy
 import json
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError, WithJsonSchema
 
 from agent_core.contracts.errors import ToolError
-from agent_core.contracts.events import EventSink, NodeEnded
+from agent_core.contracts.events import EventSink, NodeEnded, WorkListChanged
 from agent_core.contracts.person import Person, Question
 from agent_core.contracts.policy import CallResult, Ending, NodeState, Review, StateUpdate
+from agent_core.contracts.worklist import Item, Status, counts, lines
 from agent_core.contracts.resources import ResourceSource
 from agent_core.contracts.tools import ToolSource
 from agent_core.contracts.unit import UnitResult
@@ -61,13 +62,17 @@ def together(names: Iterable[str]) -> str:
 def review_calls(calls: Sequence[ToolCall], offered: frozenset[str], ended: bool) -> Review:
     """The response rules, written once for a node run and the routing run (P22): after the run has ended nothing runs
     (CTL-7); an alone verb beside another call refuses them all (VERB-6a, VERB-6b); a call not offered is refused
-    (NODE-6b)."""
+    (NODE-6b); two `todo` calls are both refused, for each would change the list as it was before the response (CTL-5)."""
     if ended:
         return Review({c.id: "not run: the node run has ended" for c in calls})
     if len(calls) > 1 and any(c.name in _BY_NAME and _BY_NAME[c.name].alone for c in calls):
         refusal = together(v.name for v in VERBS if v.alone and v.name in offered)
         return Review({c.id: refusal for c in calls})
-    return Review({c.id: f"refused: `{c.name}` is not declared by the node that is running" for c in calls if c.name not in offered})
+    refused = {c.id: f"refused: `{c.name}` is not declared by the node that is running" for c in calls if c.name not in offered}
+    todos = [c for c in calls if c.name == "todo" and c.id not in refused]
+    if len(todos) > 1:
+        refused.update({c.id: "error: send one todo call per response" for c in todos})
+    return Review(refused)
 
 
 def argument_errors(name: str, error: ValidationError) -> str:
@@ -146,7 +151,7 @@ class NodePolicy:
                     args = verb.args.model_validate(args).model_dump()
                 except ValidationError as e:  # the model's to correct, as a wrong outcome is (Q3)
                     return CallResult(argument_errors(name, e), error=True)
-            return await verb.body(self, args, state)
+            return await verb.body(self, args, state, call.id)
         if name in self._functions:
             return await self._function(self._functions[name], args, state)
         return await self._server(name, args)
@@ -197,7 +202,8 @@ class NodePolicy:
             result = UnitResult(
                 ending["outcome"], ending["outputs"], reason=ending.get("reason"), detail=ending.get("detail") or {}
             )
-        self._events.emit(NodeEnded(self.label, self.node, result.exit, result.reason))
+        todos = state.get("todos")   # the list it ends with, a list restored from a checkpoint included (WL-9)
+        self._events.emit(NodeEnded(self.label, self.node, result.exit, result.reason, tuple(todos) if todos else None))
         if ending is not None and self.definition.shows:   # SHOW-2: by code, one message, before the node's entry
             produced = {**state["outputs"], **result.outputs}   # what it recorded, and what its exit gave, the exit winning
             shown = [str(produced[name]) for name in self.definition.shows if name in produced]
@@ -240,7 +246,7 @@ class QuietPolicy:
 # --- the verbs ------------------------------------------------------------------------------------------------
 
 
-async def _ask(policy: NodePolicy, args: dict, state: NodeState) -> CallResult:
+async def _ask(policy: NodePolicy, args: dict, state: NodeState, call: str) -> CallResult:
     question = args["question"]
     if policy._session is not None:   # saved before it is put, so that a restart asks it again (ST-1)
         policy._session.pending(policy._thread, question)
@@ -253,24 +259,77 @@ async def _ask(policy: NodePolicy, args: dict, state: NodeState) -> CallResult:
     return CallResult(answer)
 
 
-async def _state_set(policy: NodePolicy, args: dict, state: NodeState) -> CallResult:
+async def _state_set(policy: NodePolicy, args: dict, state: NodeState, call: str) -> CallResult:
     key, value = args["key"], args["value"]
     return CallResult(f"recorded {key} = {json.dumps(value)}", update=policy._update([(key, value)]))
 
 
-async def _state_get(policy: NodePolicy, args: dict, state: NodeState) -> CallResult:
+async def _state_get(policy: NodePolicy, args: dict, state: NodeState, call: str) -> CallResult:
     seen = _view(state)
     return CallResult(json.dumps(seen[args["key"]]) if args["key"] in seen else "not set")
 
 
-async def _load(policy: NodePolicy, args: dict, state: NodeState) -> CallResult:
+async def _load(policy: NodePolicy, args: dict, state: NodeState, call: str) -> CallResult:
     try:
         return CallResult(policy._resources.read(args["path"]))
     except (OSError, ValueError) as e:
         return CallResult(f"error: {e}", error=True)
 
 
-async def _exit(policy: NodePolicy, args: dict, state: NodeState) -> CallResult:
+def _changed(op: str, given: list[dict], items: list[Item]) -> list[Item] | str:
+    """The list after the call, or what is wrong with the call (design §3.3)."""
+    if op == "update":
+        new = [copy.deepcopy(item) for item in items]
+        where = {item["id"]: n for n, item in enumerate(new)}
+        for each in given:
+            if each["id"] not in where:
+                return f"the todo list has no item `{each['id']}`"
+            new[where[each["id"]]].update({k: v for k, v in each.items() if k != "id" and v is not None})  # type: ignore[typeddict-item]
+    else:
+        fresh: list[Item] = []
+        for each in given:
+            if each["content"] is None:
+                return f"the item `{each['id']}` needs `content`"
+            item = Item(id=each["id"], content=each["content"], status=each["status"] or "pending")
+            item.update({k: each[k] for k in ("note", "data") if each[k] is not None})  # type: ignore[typeddict-item]
+            fresh.append(item)
+        held = {item["id"] for item in items}
+        if op == "add" and (already := next((i["id"] for i in fresh if i["id"] in held), None)) is not None:
+            return f"the todo list already has an item `{already}`"
+        new = fresh if op == "set" else [*copy.deepcopy(items), *fresh]
+        seen: set[str] = set()   # an `update` changes no id, so only these can repeat one
+        for item in new:
+            if item["id"] in seen:
+                return f"the item id `{item['id']}` is given twice"
+            seen.add(item["id"])
+    if sum(item["status"] == "in_progress" for item in new) > 1:
+        return "only one item may be in progress at a time"
+    return new
+
+
+async def _todo(policy: NodePolicy, args: dict, state: NodeState, call: str) -> CallResult:
+    """Change the node's todo list. A change is emitted with its op, `<thread>/<call id>`, and in a session it is also a
+    `todo` transcript entry (WL-9)."""
+    before = state.get("todos") or []
+    new = _changed(args["op"], args["items"], before)
+    if isinstance(new, str):
+        return CallResult(f"error: {new}; nothing changed", error=True)
+    if new != before:
+        given = {each["id"] for each in args["items"]}
+        change = WorkListChanged(
+            policy.label, policy.node, "todo", counts(new), tuple(i for i in new if i["id"] in given), tuple(new),
+            f"{policy._thread}/{call}",
+        )
+        policy._events.emit(change)
+        if policy._session is not None:
+            policy._session.todo({
+                "list": change.list, "node": change.node, "counts": change.counts, "changed": list(change.changed),
+                "items": list(change.items), "op": change.op,
+            })
+    return CallResult(lines(new), update=StateUpdate(todos=new))
+
+
+async def _exit(policy: NodePolicy, args: dict, state: NodeState, call: str) -> CallResult:
     outcome, outputs = args.get("outcome"), args.get("outputs") or {}
     definition = policy.definition
     contract = definition.contract
@@ -325,6 +384,19 @@ class LoadArgs(BaseModel):
     path: str
 
 
+class TodoItemArgs(BaseModel):
+    id: str
+    content: str | None = None
+    status: Status | None = None
+    note: str | None = None
+    data: _Object | None = None
+
+
+class TodoArgs(BaseModel):
+    op: Literal["set", "add", "update"]
+    items: list[TodoItemArgs]
+
+
 @dataclass(frozen=True)
 class Verb:
     """A verb of the harness, declared once: its tool spec, its line in the engine document and its body (CD-1)."""
@@ -336,7 +408,7 @@ class Verb:
     alone: bool  # must be the only call in a response (VERB-6)
     in_job: bool  # offered to a job's node
     checked: bool  # its arguments are validated before the body runs; `exit` checks its own (CD-7)
-    body: Callable[[NodePolicy, dict, NodeState], Awaitable[CallResult]] | None  # None: the routing run's (core/routing.py)
+    body: Callable[[NodePolicy, dict, NodeState, str], Awaitable[CallResult]] | None  # its last argument is the call's id; None: the routing run's (core/routing.py)
 
 
 VERBS: tuple[Verb, ...] = (
@@ -356,6 +428,10 @@ VERBS: tuple[Verb, ...] = (
     Verb("state_get", StateGetArgs, "Read a recorded value by name.",
          "read a recorded fact. The result is the value, or `not set`.",
          alone=False, in_job=True, checked=True, body=_state_get),
+    Verb("todo", TodoArgs,
+         "Keep your work list: `set` it, `add` items, or `update` items by id. The result is the list.",
+         "keep your work list: the items this node works through, and how far each has got. The result is the list.",
+         alone=False, in_job=True, checked=True, body=_todo),
     Verb("load", LoadArgs, "Read a file of the instance and return its text.",
          "read a file of the instance and get its text.",
          alone=False, in_job=True, checked=True, body=_load),
