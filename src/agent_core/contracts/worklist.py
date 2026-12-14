@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Literal, NotRequired, TypedDict, get_args
 
 Status = Literal["pending", "in_progress", "done", "failed", "skipped"]
@@ -33,3 +33,15 @@ def lines(items: Sequence[Item]) -> str:
         note = f" — {item['note']}" if "note" in item and item["note"] else ""
         rows.append(f"[{item['status'].replace('_', ' ')}] {item['id']}: {item['content']}{note}")
     return "\n".join(rows)
+
+
+def displayed(change: Mapping, level: str) -> list[str]:
+    """The lines a front end shows of a list's change (its `node`, `changed` and `items`) at a `TODO_DISPLAY` level:
+    nothing at `off`; at `progress`, one line when the change finished an item; at `list`, the whole list."""
+    if level == "list":
+        return lines(change["items"]).splitlines()
+    finished = [item["id"] for item in change["changed"] if item["status"] in FINISHED]
+    if level != "progress" or not finished:
+        return []
+    done = sum(item["status"] in FINISHED for item in change["items"])
+    return [f"{change['node']}: {done} of {len(change['items'])} done ({', '.join(finished)})"]

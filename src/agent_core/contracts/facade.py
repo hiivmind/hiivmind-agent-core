@@ -87,6 +87,7 @@ class Tools(Protocol):
 @runtime_checkable
 class Events(Protocol):
     def record(self) -> tuple[Event, ...]: ...
+    def listen(self, callback: Callable[[Event], None]) -> None: ...   # each event emitted from now on, as it is emitted
 
 
 @runtime_checkable
@@ -112,6 +113,7 @@ class Harness(Protocol):
     tools: Tools
     events: Events
     extensions: Extensions
+    todo_display: str   # TODO_DISPLAY: how much a front end shows of a node's todo list (`off`, `progress`, `list`)
 
     @property
     def sessions(self) -> Sessions: ...   # raises FeatureNotSupported where the backend builds no sessions (FAC-5)

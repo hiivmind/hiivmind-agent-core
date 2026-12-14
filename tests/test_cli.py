@@ -539,3 +539,46 @@ def test_a_job_whose_step_is_refused_fails_with_the_reason_and_is_not_retried(la
     record = json.loads((run_dir / "record.json").read_text())
     assert record["summary"] == f"ProviderRefused: {REFUSED}"
     assert sum(int(f.read_text()) for f in langgraph_cli.scripts.glob("count.*.progress.json")) == 1
+
+
+# --- the work list shown (backlog 58, WL-9) ----------------------------------------------------------------------------
+
+def _todo(langgraph_cli, node):
+    path = langgraph_cli.instance.parent / "nodes" / f"{node}.md"
+    text = path.read_text()
+    path.write_text(re.sub(r"^(allowed-tools: .*)$", r"\1\ntodo: true", text, count=1, flags=re.MULTILINE))
+
+
+TWO_DONE = [
+    [["todo", {"op": "set", "items": [{"id": "a", "content": "A"}, {"id": "b", "content": "B"}]}]],
+    [["todo", {"op": "update", "items": [{"id": "a", "status": "done"}]}]],
+    [["todo", {"op": "update", "items": [{"id": "b", "status": "done"}]}]],
+]
+RECORDED = {"@routing": [[["enter", {"node": "record", "inputs": {}}]]],
+            "record": [*TWO_DONE, [["exit", {"outcome": "done", "outputs": {"note": "n"}}]]]}
+
+
+def test_run_prints_progress_lines_at_level_progress(langgraph_cli):
+    _todo(langgraph_cli, "record")
+    done = langgraph_cli("run", "--param", "TODO_DISPLAY=progress", scripts=RECORDED, stdin="record it\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    shown = [line.removeprefix("> ") for line in done.stdout.splitlines() if "of 2 done" in line]
+    assert shown == ["record: 1 of 2 done (a)", "record: 2 of 2 done (b)"]
+
+
+def test_run_prints_nothing_of_the_list_by_default(langgraph_cli):
+    _todo(langgraph_cli, "record")
+    done = langgraph_cli("run", scripts=RECORDED, stdin="record it\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "of 2 done" not in done.stdout and "[pending]" not in done.stdout
+
+
+def test_job_prints_the_list_at_level_list(langgraph_cli, tmp_path):
+    _todo(langgraph_cli, "count")
+    scripts = {"lookup": [[["lookup_revision", {}]], [["exit", {"outcome": "done", "outputs": {}}]]],
+               "count": [*TWO_DONE, [["exit", {"outcome": "done", "outputs": {"total": 1}}]]]}
+    done = langgraph_cli("job", "lookup_then_count", "--input", "name=alpha", "--run-dir", str(tmp_path / "job"),
+                         "--param", "TODO_DISPLAY=list", scripts=scripts)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "todo list (1 of 2 done):\n[done] a: A\n[pending] b: B\n" in done.stdout
+    assert done.stdout.count("todo list (") == 3
