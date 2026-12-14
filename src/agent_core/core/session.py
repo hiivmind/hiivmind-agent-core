@@ -117,8 +117,26 @@ class SessionPort:
         self.transcript.append(entry)
         self.save()
 
+    def todo(self, entry: dict) -> None:
+        """Add a work list's change as a `todo` entry and save, unless the same call added it before (its `op`): a call
+        replayed after a crash adds no second entry (WL-9). It does not end a replay: every reader of the conversation
+        looks past it."""
+        if any(e["todo"]["op"] == entry["op"] for e in self.transcript if "todo" in e):
+            return
+        self.transcript.append({"todo": entry})
+        self.save()
+
+    def last(self) -> int:
+        """The index of the last transcript entry that is not a `todo` entry; -1 when there is none."""
+        return next((i for i in range(len(self.transcript) - 1, -1, -1) if "todo" not in self.transcript[i]), -1)
+
+    def tail(self) -> dict | None:
+        """The last transcript entry that is not a `todo` entry, or None."""
+        last = self.last()
+        return None if last < 0 else self.transcript[last]
+
     def _last_told(self) -> list[str]:
-        told, entries = [], reversed(self.transcript)
+        told, entries = [], (e for e in reversed(self.transcript) if "todo" not in e)
         for e in entries:   # past what came after the last thing told
             if "agent" in e:
                 told.append(e["agent"])
@@ -190,7 +208,7 @@ class RecordingPerson:
         """The message delivered before the process stopped, given again to the first question or turn while replaying. A
         go-ahead is never given to another consumer (PF-4)."""
         port = self._port
-        last = port.transcript[-1] if port.transcript else {}
+        last = port.tail() or {}
         if port.replaying and "user" in last and not last.get("go_ahead"):
             port.replaying = False
             return last["user"]
@@ -350,13 +368,13 @@ class Session:
 
     async def _route(self, run: _Run, turn: int | None = None) -> None:
         """The routing run (SCOPE-6): handed the transcript before the person's turn, and opened with that turn: the last
-        entry, or `turn`, the turn a stopped routing run was routing (PF-4)."""
+        entry that is not a `todo` entry, or `turn`, the turn a stopped routing run was routing (PF-4)."""
         h = self._h
         self._routed += 1
         label = f"{ROUTING}#{self._routed}"
         run.labels.append(label)
         transcript = self.port.transcript
-        turn = len(transcript) - 1 if turn is None else turn
+        turn = self.port.last() if turn is None else turn
         resources = run.resources
         guide = resources.read("GATEWAY.md") if resources.exists("GATEWAY.md") else None
         instructions, tools, parts = make_routing_brief(h.instance, guide)
@@ -464,7 +482,7 @@ class Session:
                 await port.person.go_ahead()
             state["stopped"] = None   # the stop is over: the work starts again from here (PF-4)
             port.save()
-        transcript = port.transcript
+        tail = port.tail()
         if state["routing"] is not None:   # a routing run that did not finish: the same turn is routed again
             port.replaying = replay
             await self._route(run, state["routing"])
@@ -486,8 +504,8 @@ class Session:
         elif state["menu_waiting"]:
             port.replaying = replay
             await self._menu()
-        elif transcript and "user" in transcript[-1] and not transcript[-1].get("go_ahead"):   # routing stopped before it entered anything
+        elif tail is not None and "user" in tail and not tail.get("go_ahead"):   # routing stopped before it entered anything
             await self._route(run)
-        elif transcript and "agent" in transcript[-1]:
+        elif tail is not None and "agent" in tail:
             port.replaying = True
-            await port.person.tell(transcript[-1]["agent"])
+            await port.person.tell(tail["agent"])

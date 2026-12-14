@@ -305,17 +305,24 @@ def _changed(op: str, given: list[dict], items: list[Item]) -> list[Item] | str:
 
 
 async def _todo(policy: NodePolicy, args: dict, state: NodeState, call: str) -> CallResult:
-    """Change the node's todo list; a change is emitted with its op, `<thread>/<call id>` (WL-9)."""
+    """Change the node's todo list. A change is emitted with its op, `<thread>/<call id>`, and in a session it is also a
+    `todo` transcript entry (WL-9)."""
     before = state.get("todos") or []
     new = _changed(args["op"], args["items"], before)
     if isinstance(new, str):
         return CallResult(f"error: {new}; nothing changed", error=True)
     if new != before:
         given = {each["id"] for each in args["items"]}
-        policy._events.emit(WorkListChanged(
+        change = WorkListChanged(
             policy.label, policy.node, "todo", counts(new), tuple(i for i in new if i["id"] in given), tuple(new),
             f"{policy._thread}/{call}",
-        ))
+        )
+        policy._events.emit(change)
+        if policy._session is not None:
+            policy._session.todo({
+                "list": change.list, "node": change.node, "counts": change.counts, "changed": list(change.changed),
+                "items": list(change.items), "op": change.op,
+            })
     return CallResult(lines(new), update=StateUpdate(todos=new))
 
 
