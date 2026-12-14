@@ -269,6 +269,8 @@ class _Run:
             if why is not None:
                 message = f"the input `{name}` is not a work list: {why}"
                 return UnitResult(FAILED, {}, reason=HarnessReason.INVALID_INPUT, detail={"message": message})
+        if found.todo_from in state["inputs"]:   # a `start` or a `fresh` run; a continued unit's list is its checkpoint's (WL-5)
+            state["todos"] = copy.deepcopy(state["inputs"][found.todo_from])
         try:
             if entry is not None and "checked" in entry and "instructions" not in entry:
                 writes = entry["checked"]   # the routing run or the menu made the checks (design §3.3)

@@ -131,3 +131,76 @@ async def test_a_resume_continues_the_second_run_of_an_item_and_does_not_enter_t
     # entering the first run again would have played its crash step: its conversation has a refusal and a crash behind it
     assert (result.end, result.facts["revisions"], result.facts["revisions_failures"]) == ("done", [{"revision": "r1"}], [])
     assert [e.node for e in events if isinstance(e, NodeStarted)] == ["lookup", "count"]
+
+
+WORK = """---
+name: work
+description: Work through the files.
+inputs:
+  files: {type: work-list, description: the files to work}
+outputs:
+  files: {type: work-list, description: the files as they ended}
+exits: [done, failed]
+allowed-tools: []
+todo: {from: files, to: files}
+---
+# Work
+
+1. TODO.update each file as it is worked, then EXIT.
+"""
+FIND = """---
+name: find
+description: Find the files.
+inputs: {}
+outputs:
+  files: {type: work-list, description: the files found}
+exits: [done, failed]
+allowed-tools: []
+---
+# Find
+
+1. EXIT `done` with output `files`.
+"""
+WORKS = """sequences:
+  works:
+    description: Find the files, then work through them.
+    start: find
+    transitions:
+      find: {done: work, failed: end}
+      work: {done: end, failed: end}
+"""
+
+
+async def test_a_continue_keeps_its_list_and_does_not_seed_it_again(tmp_path, monkeypatch):   # WL-5, Review Focus 1
+    instance = tmp_path / "instance"
+    shutil.copytree(INSTANCE.parent, instance, ignore=shutil.ignore_patterns("__pycache__"))
+    (instance / "nodes" / "work.md").write_text(WORK)
+    (instance / "nodes" / "find.md").write_text(FIND)
+    topology = instance / "topology.yaml"
+    topology.write_text(topology.read_text().replace("nodes:\n", "nodes:\n  - {name: work, path: nodes/work.md}\n  - {name: find, path: nodes/find.md}\n", 1)
+                        .replace("sequences:\n", WORKS, 1))
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    files = [{"id": "a", "content": "A", "status": "pending"}, {"id": "b", "content": "B", "status": "pending"}]
+    (scripts / "find.json").write_text(json.dumps([[["exit", {"outcome": "done", "outputs": {"files": files}}]]]))
+    (scripts / "work.json").write_text(json.dumps([
+        [["todo", {"op": "update", "items": [{"id": "a", "status": "done"}]}]],
+        {"crash": True},
+        [["todo", {"op": "update", "items": [{"id": "b", "status": "in_progress"}]}]],
+        [["exit", {"outcome": "done", "outputs": {}}]],
+    ]))
+    monkeypatch.setenv("AGENT_CORE_LANGGRAPH_MODEL", f"script:{scripts}")
+    run_id = "works-20261214T000000Z-abc123"
+    died = subprocess.run(
+        [sys.executable, "-c", JOB, str(CONFORMANCE), "job", str(instance / "instance.yaml"), "works", "--backend", "langgraph",
+         "--run-dir", str(tmp_path / "runs" / run_id)],
+        env=os.environ, capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL,
+    )
+    assert died.returncode != 0 and list(scripts.glob("work.*.progress.json")), died.stderr[-2000:]
+    async with agent_core.open(instance / "instance.yaml", backend="langgraph", runs=tmp_path / "runs",
+                               params={"MODEL": f"script:{scripts}"}) as harness:
+        result = await harness.sequences.resume(run_id)
+        events = harness.events.record()
+    [after] = [e.text for e in events if isinstance(e, ToolReturned) and e.call.name == "todo"]
+    assert after == "todo list (1 of 2 done):\n[done] a: A\n[in progress] b: B"
+    assert result.facts["files"] == [{**files[0], "status": "done"}, files[1]]

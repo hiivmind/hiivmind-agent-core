@@ -327,3 +327,29 @@ def test_an_unknown_type_on_an_input_is_refused(broken):
     broken.frontmatter("plain", inputs="{files: {type: number, description: the files}}")
     with pytest.raises(InstanceError, match=r"nodes/plain\.md.*files"):
         load(broken.root)
+
+
+def _with_files(broken, todo):
+    path = broken.root / "nodes" / "plain.md"
+    path.write_text(path.read_text().replace("inputs: {}\n", "inputs:\n  files: {type: work-list}\n").replace(
+        "  done_work: {type: string, description: what was done}",
+        "  done_work: {type: string, description: what was done}\n  files: {type: work-list}",
+    ).replace("exits: [done, failed]\n", f"exits: [done, failed]\ntodo: {todo}\n"))
+
+
+def test_todo_from_must_name_a_work_list_input(broken):
+    _with_files(broken, "{from: done_work}")
+    with pytest.raises(InstanceError, match=r"nodes/plain\.md.*todo.*done_work"):
+        load(broken.root)
+
+
+def test_todo_to_must_name_a_work_list_output(broken):
+    _with_files(broken, "{to: done_work}")
+    with pytest.raises(InstanceError, match=r"nodes/plain\.md.*todo.*done_work"):
+        load(broken.root)
+
+
+def test_todo_may_give_from_or_to_alone(broken):
+    _with_files(broken, "{to: files}")
+    node = load(broken.root).nodes["plain"]
+    assert (node.todo, node.todo_from, node.todo_to) == (True, None, "files")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Mapping, Sequence
 from typing import Literal, NotRequired, TypedDict, get_args
 
@@ -45,6 +46,12 @@ def malformed(value: object) -> str | None:
     if sum(item["status"] == "in_progress" for item in value) > 1:  # type: ignore[union-attr]
         return "more than one item is in progress"
     return None
+
+
+def handed_on(items: Sequence[Item]) -> list[Item]:
+    """The list as a node hands it on at its end (WL-5): a copy, an item still in progress made `pending` again, its note
+    kept, so that the next run's list is valid and starts with it."""
+    return [{**copy.deepcopy(item), **({"status": "pending"} if item["status"] == "in_progress" else {})} for item in items]  # type: ignore[misc]
 
 
 class Item(TypedDict):

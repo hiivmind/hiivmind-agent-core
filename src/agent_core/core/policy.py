@@ -5,6 +5,7 @@ returns what changed as a `StateUpdate`.
 """
 
 import copy
+import dataclasses
 import json
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -16,7 +17,7 @@ from agent_core.contracts.errors import ToolError
 from agent_core.contracts.events import EventSink, NodeEnded, WorkListChanged
 from agent_core.contracts.person import Person, Question
 from agent_core.contracts.policy import CallResult, Ending, NodeState, Review, StateUpdate
-from agent_core.contracts.worklist import Item, Status, counts, lines
+from agent_core.contracts.worklist import Item, Status, counts, handed_on, lines
 from agent_core.contracts.resources import ResourceSource
 from agent_core.contracts.tools import ToolSource
 from agent_core.contracts.unit import UnitResult
@@ -203,6 +204,8 @@ class NodePolicy:
                 ending["outcome"], ending["outputs"], reason=ending.get("reason"), detail=ending.get("detail") or {}
             )
         todos = state.get("todos")   # the list it ends with, a list restored from a checkpoint included (WL-9)
+        if self.definition.todo_to is not None:   # every run that started hands its list on, the code's copy winning (WL-5)
+            result = dataclasses.replace(result, outputs={**result.outputs, self.definition.todo_to: handed_on(todos or [])})
         self._events.emit(NodeEnded(self.label, self.node, result.exit, result.reason, tuple(todos) if todos else None))
         if ending is not None and self.definition.shows:   # SHOW-2: by code, one message, before the node's entry
             produced = {**state["outputs"], **result.outputs}   # what it recorded, and what its exit gave, the exit winning

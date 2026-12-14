@@ -202,3 +202,130 @@ async def test_a_work_list_input_is_filled_as_its_lines(harness, with_files):
     [first, *_] = [e for e in h.events.record() if isinstance(e, ModelRequested)]
     [instructions] = [p for p in first.parts if p.kind == "instructions"]
     assert "Files: todo list (0 of 2 done):\n[pending] a: A\n[pending] b: B." in instructions.text
+
+
+FIND = """---
+name: find
+description: Find the files.
+inputs: {}
+outputs:
+  files: {type: work-list, description: the files found}
+exits: [done, failed]
+allowed-tools: []
+---
+# Find
+
+1. EXIT `done` with output `files`.
+"""
+WORK = """---
+name: work
+description: Work through the files.
+inputs:
+  files: {type: work-list, description: the files to work}
+outputs:
+  files: {type: work-list, description: the files as they ended}
+exits: [done, failed]
+allowed-tools: []
+todo: {from: files, to: files}
+---
+# Work
+
+1. TODO.update each file as it is worked, then EXIT.
+"""
+SEQUENCE = """sequences:
+  find_then_work:
+    description: Find the files, then work through them.
+    start: find
+    transitions:
+      find: {done: work, failed: end}
+      work: {done: end, skipped: end, stopped: end, failed: end}
+"""
+
+
+@pytest.fixture
+def finder_and_worker(copied):
+    (copied / "nodes" / "find.md").write_text(FIND)
+    (copied / "nodes" / "work.md").write_text(WORK)
+    topology = copied / "topology.yaml"
+    text = topology.read_text().replace(
+        "nodes:\n", "nodes:\n  - {name: find, path: nodes/find.md}\n  - {name: work, path: nodes/work.md}\n", 1,
+    ).replace("sequences:\n", SEQUENCE, 1)
+    topology.write_text(text)
+    return copied
+
+
+def item(id, status="pending", **more):
+    return {"id": id, "content": id.upper(), "status": status, **more}
+
+
+@pytest.mark.feature("F25")
+async def test_a_node_starts_its_list_from_its_input(harness, finder_and_worker):
+    h = harness({"work": [
+        [["todo", {"op": "update", "items": [{"id": "b", "status": "in_progress"}]}]],
+        [["exit", {"outcome": "done", "outputs": {}}]],
+    ]}, instance=finder_and_worker)
+    await h.nodes.run("work", {"files": [item("a", "done"), item("b")]})
+    assert todo_results(h) == ["todo list (1 of 2 done):\n[done] a: A\n[in progress] b: B"]
+
+
+HALF_WAY = [
+    [["todo", {"op": "update", "items": [{"id": "a", "status": "done"}]}]],
+    [["todo", {"op": "update", "items": [{"id": "b", "status": "in_progress", "note": "half"}]}]],
+]
+AS_ENDED = [item("a", "done"), item("b", note="half")]
+
+
+@pytest.mark.feature("F25")
+@pytest.mark.parametrize("outcome", ["done", "skipped", "stopped", "failed"])
+async def test_the_list_is_handed_on_at_every_outcome(harness, finder_and_worker, outcome):
+    h = harness({"work": [*HALF_WAY, [["exit", {"outcome": outcome, "outputs": {}}]]]}, instance=finder_and_worker)
+    ended = await h.nodes.run("work", {"files": [item("a"), item("b")]})
+    assert (ended.exit, ended.outputs["files"]) == (outcome, AS_ENDED)
+
+
+@pytest.mark.feature("F25")
+async def test_a_run_without_an_exit_hands_its_list_on(harness, finder_and_worker):
+    h = harness({"work": HALF_WAY}, instance=finder_and_worker)
+    ended = await h.nodes.run("work", {"files": [item("a"), item("b")]})
+    assert (ended.exit, ended.reason, ended.outputs["files"]) == ("failed", "no_exit", AS_ENDED)
+
+
+@pytest.mark.feature("F25")
+async def test_an_unanswered_question_hands_the_list_on(harness, finder_and_worker):
+    h = harness({"work": [*HALF_WAY, [["ask", {"question": "Go on?"}]]]}, instance=finder_and_worker)
+    ended = await h.nodes.run("work", {"files": [item("a"), item("b")]})
+    assert (ended.exit, ended.reason, ended.outputs["files"]) == ("failed", "needs_input", AS_ENDED)
+
+
+@pytest.mark.feature("F25")
+async def test_the_code_wins_over_a_model_given_list(harness, finder_and_worker):
+    h = harness({"work": [*HALF_WAY, [["exit", {"outcome": "done", "outputs": {"files": []}}]]]}, instance=finder_and_worker)
+    ended = await h.nodes.run("work", {"files": [item("a"), item("b")]})
+    assert ended.outputs["files"] == AS_ENDED
+
+
+@pytest.mark.feature("F25")
+async def test_a_later_run_carries_on_with_what_is_left(harness, finder_and_worker):   # E3
+    first = harness({"work": [HALF_WAY[0], [["exit", {"outcome": "stopped", "outputs": {}}]]]}, instance=finder_and_worker)
+    stopped = await first.nodes.run("work", {"files": [item("a"), item("b"), item("c")]})
+    again = harness({"work": [[["todo", {"op": "update", "items": [{"id": "b", "status": "in_progress"}]}]],
+                              [["exit", {"outcome": "done", "outputs": {}}]]]}, instance=finder_and_worker)
+    await again.nodes.run("work", {"files": stopped.outputs["files"]})
+    assert todo_results(again)[0].startswith("todo list (1 of 3 done):\n[done] a: A\n[in progress] b: B")
+
+
+@pytest.mark.feature("F25")
+async def test_a_run_that_never_started_hands_nothing_on(harness, finder_and_worker):
+    h = harness({"work": [[["exit", {"outcome": "done", "outputs": {}}]]]}, instance=finder_and_worker)
+    ended = await h.nodes.run("work", {"files": "not a list"})
+    assert (ended.exit, ended.reason, ended.outputs) == ("failed", "invalid_input", {})
+
+
+@pytest.mark.feature("F25")
+async def test_a_sequence_hands_the_list_from_finder_to_worker(harness, finder_and_worker):
+    h = harness({
+        "find": [[["exit", {"outcome": "done", "outputs": {"files": [item("a"), item("b")]}}]]],
+        "work": [[["todo", {"op": "update", "items": [{"id": "a", "status": "done"}]}]], [["exit", {"outcome": "done", "outputs": {}}]]],
+    }, instance=finder_and_worker)
+    result = await h.sequences.run("find_then_work", {})
+    assert result.end == "done" and result.facts["files"] == [item("a", "done"), item("b")]
