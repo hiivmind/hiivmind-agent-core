@@ -6,6 +6,7 @@ from importlib.resources import files
 
 from agent_core.contracts.resources import ResourceSource
 from agent_core.contracts.values import ToolSpec
+from agent_core.contracts.worklist import lines
 from agent_core.core.instance import Instance, NodeDef
 from agent_core.core.policy import VERBS, Verb, joined, verb_spec
 from agent_core.core.routing import offered
@@ -94,7 +95,7 @@ def make_brief(
         node.body,
         file=node.file,
         settings=settings,
-        inputs=inputs,
+        inputs={**inputs, **{n: lines(v) for n, v in inputs.items() if n in node.work_list_inputs}},   # a list as its lines (WL-5)
         session=session,
         values=values,
         resources=resources,

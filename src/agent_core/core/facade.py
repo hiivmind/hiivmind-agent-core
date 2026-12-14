@@ -45,6 +45,7 @@ from agent_core.contracts.topology import Check, FragmentDef, NodeContract
 from agent_core.contracts.unit import DeclaredTools, Intent, Unit, UnitResult
 from agent_core.contracts.values import FAILED, HarnessReason, Message, Outcome
 from agent_core.contracts.walk import WalkResult
+from agent_core.contracts.worklist import malformed
 from agent_core.core.brief import make_brief, offer
 from agent_core.core.checks import undeclared_inputs, unknown_inputs, unmet_check
 from agent_core.core.declared import resolve
@@ -263,6 +264,13 @@ class _Run:
         entry = session.unit(thread) if session is not None else None
         facts = copy.deepcopy(session.facts) if session is not None else {}
         state = NodeState(inputs=dict(inputs), values={}, outputs={}, session=facts, rejections=0, ending=None, todos=[])
+        for name in sorted(found.work_list_inputs & state["inputs"].keys()):   # WL-5: before any check or model call
+            why = malformed(state["inputs"][name])
+            if why is not None:
+                message = f"the input `{name}` is not a work list: {why}"
+                return UnitResult(FAILED, {}, reason=HarnessReason.INVALID_INPUT, detail={"message": message})
+        if found.todo_from in state["inputs"]:   # a `start` or a `fresh` run; a continued unit's list is its checkpoint's (WL-5)
+            state["todos"] = copy.deepcopy(state["inputs"][found.todo_from])
         try:
             if entry is not None and "checked" in entry and "instructions" not in entry:
                 writes = entry["checked"]   # the routing run or the menu made the checks (design §3.3)

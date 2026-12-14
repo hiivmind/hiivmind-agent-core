@@ -11,6 +11,7 @@ from jsonschema import Draft202012Validator
 from yaml.constructor import ConstructorError
 
 from agent_core.contracts.resources import ResourceSource
+from agent_core.contracts.worklist import ITEMS_SCHEMA
 from agent_core.contracts.topology import (
     END,
     Check,
@@ -42,18 +43,23 @@ class NodeDef:
     body: str
     shows: tuple[str, ...]            # the outputs told to the person when the node ends (SHOW-1, SHOW-2)
     todo: bool                        # it keeps a todo list, and is offered the `todo` verb (WL-10)
+    work_list_inputs: frozenset[str]  # the inputs declared `type: work-list` (WL-5)
+    work_list_outputs: frozenset[str] # the outputs declared `type: work-list`, checked against the item list's schema
+    todo_from: str | None             # `todo: {from}`: the work-list input the list starts from (WL-5)
+    todo_to: str | None               # `todo: {to}`: the work-list output the list is handed on in, at every outcome
     # The checks of the outputs `exit` carries, built once here (JOB-7a, CD-11): with `done`, and with another outcome,
     # which may carry a `reason` and need not give every output.
     outputs_on_done: Draft202012Validator = field(compare=False, repr=False)
     outputs_otherwise: Draft202012Validator = field(compare=False, repr=False)
 
 
-def _outputs(outputs: dict, done: bool) -> Draft202012Validator:
+def _outputs(outputs: dict, done: bool, filled: str | None = None) -> Draft202012Validator:
+    """`filled` is an output the harness gives at the end, so `done` does not require it of the model (WL-5)."""
     return Draft202012Validator({
         "type": "object",
         "properties": outputs if done else {**outputs, "reason": {"type": "string"}},
         "additionalProperties": False,
-        "required": list(outputs) if done else [],
+        "required": [name for name in outputs if name != filled] if done else [],
     })
 
 
@@ -152,6 +158,15 @@ def _node(resources: ResourceSource, name: str, file: str) -> NodeDef:
         raise InstanceError(f"{file}: the frontmatter must be a mapping")
     _validate(front, "node", file)
     inputs, outputs = front.get("inputs") or {}, front.get("outputs") or {}
+    work_list_inputs = frozenset(name for name, doc in inputs.items() if isinstance(doc, dict))   # the schema allows only `work-list`
+    work_list_outputs = frozenset(
+        name for name, schema in outputs.items() if isinstance(schema, dict) and schema.get("type") == "work-list"
+    )
+    outputs = {
+        name: {**ITEMS_SCHEMA, **({"description": schema["description"]} if "description" in schema else {})}
+        if name in work_list_outputs else schema
+        for name, schema in outputs.items()
+    }
     shows = tuple(front.get("shows") or ())
     for output in shows:
         if output not in outputs:
@@ -159,6 +174,13 @@ def _node(resources: ResourceSource, name: str, file: str) -> NodeDef:
         schema = outputs[output]   # a JSON Schema may also be `true`, `false` or left empty
         if not isinstance(schema, dict) or schema.get("type") != "string":
             raise InstanceError(f"{file}: `shows` names `{output}`, which is not a string output")
+    todo = front.get("todo", False)
+    todo_from = todo.get("from") if isinstance(todo, dict) else None
+    todo_to = todo.get("to") if isinstance(todo, dict) else None
+    if todo_from is not None and todo_from not in work_list_inputs:
+        raise InstanceError(f"{file}: todo: `from` names `{todo_from}`, which is not an input of type work-list")
+    if todo_to is not None and todo_to not in work_list_outputs:
+        raise InstanceError(f"{file}: todo: `to` names `{todo_to}`, which is not an output of type work-list")
     return NodeDef(
         contract=NodeContract(name, tuple(inputs), tuple(outputs), tuple(front.get("exits") or ())),
         file=file,
@@ -170,8 +192,12 @@ def _node(resources: ResourceSource, name: str, file: str) -> NodeDef:
         context=front.get("context", "none"),
         body=body,
         shows=shows,
-        todo=front.get("todo", False),
-        outputs_on_done=_outputs(outputs, done=True),
+        todo=todo is True or isinstance(todo, dict),
+        work_list_inputs=work_list_inputs,
+        work_list_outputs=work_list_outputs,
+        todo_from=todo_from,
+        todo_to=todo_to,
+        outputs_on_done=_outputs(outputs, done=True, filled=todo_to),
         outputs_otherwise=_outputs(outputs, done=False),
     )
 

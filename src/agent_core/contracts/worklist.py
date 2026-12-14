@@ -2,12 +2,56 @@
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Mapping, Sequence
 from typing import Literal, NotRequired, TypedDict, get_args
+
+from jsonschema import Draft202012Validator
 
 Status = Literal["pending", "in_progress", "done", "failed", "skipped"]
 STATUSES: tuple[str, ...] = get_args(Status)
 FINISHED = ("done", "failed", "skipped")
+
+
+# A work list as data, for an output or an input of `type: work-list` (WL-5).
+ITEMS_SCHEMA: dict = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "required": ["id", "content", "status"],
+        "additionalProperties": False,
+        "properties": {
+            "id": {"type": "string"},
+            "content": {"type": "string"},
+            "status": {"enum": list(STATUSES)},
+            "note": {"type": "string"},
+            "data": {"type": "object"},
+        },
+    },
+}
+_ITEMS = Draft202012Validator(ITEMS_SCHEMA)
+
+
+def malformed(value: object) -> str | None:
+    """None when `value` is a valid work list; otherwise what is wrong with it, in one line."""
+    error = next(iter(sorted(_ITEMS.iter_errors(value), key=lambda e: list(e.absolute_path))), None)
+    if error is not None:
+        where = f"item {error.absolute_path[0] + 1}" if error.absolute_path else "the list"
+        return f"{where}: {error.message}"
+    ids: set[str] = set()
+    for item in value:  # type: ignore[union-attr]
+        if item["id"] in ids:
+            return f"the id `{item['id']}` is given twice"
+        ids.add(item["id"])
+    if sum(item["status"] == "in_progress" for item in value) > 1:  # type: ignore[union-attr]
+        return "more than one item is in progress"
+    return None
+
+
+def handed_on(items: Sequence[Item]) -> list[Item]:
+    """The list as a node hands it on at its end (WL-5): a copy, an item still in progress made `pending` again, its note
+    kept, so that the next run's list is valid and starts with it."""
+    return [{**copy.deepcopy(item), **({"status": "pending"} if item["status"] == "in_progress" else {})} for item in items]  # type: ignore[misc]
 
 
 class Item(TypedDict):

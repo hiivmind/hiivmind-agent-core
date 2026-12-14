@@ -304,3 +304,52 @@ def test_shows_names_an_output_whose_schema_is_not_a_mapping(broken_sequences, s
     with pytest.raises(InstanceError) as e:
         load(broken_sequences.root)
     assert str(e.value) == "nodes/graph.md: `shows` names `result`, which is not a string output"
+
+
+def test_a_work_list_output_is_checked_against_the_item_schema(broken):   # WL-5
+    path = broken.root / "nodes" / "plain.md"
+    path.write_text(path.read_text().replace("  done_work: {type: string, description: what was done}",
+                                             "  files: {type: work-list, description: the files}"))
+    node = load(broken.root).nodes["plain"]
+    good = {"files": [{"id": "a", "content": "A", "status": "pending"}]}
+    assert node.outputs_on_done.is_valid(good)
+    assert not node.outputs_on_done.is_valid({"files": [{"id": "a"}]})
+    assert node.work_list_outputs == frozenset({"files"}) and node.work_list_inputs == frozenset()
+
+
+def test_an_input_may_be_a_mapping_with_a_type(broken):   # WL-5
+    broken.frontmatter("plain", inputs="{files: {type: work-list, description: the files}}")
+    node = load(broken.root).nodes["plain"]
+    assert node.work_list_inputs == frozenset({"files"}) and node.contract.inputs == ("files",)
+
+
+def test_an_unknown_type_on_an_input_is_refused(broken):
+    broken.frontmatter("plain", inputs="{files: {type: number, description: the files}}")
+    with pytest.raises(InstanceError, match=r"nodes/plain\.md.*files"):
+        load(broken.root)
+
+
+def _with_files(broken, todo):
+    path = broken.root / "nodes" / "plain.md"
+    path.write_text(path.read_text().replace("inputs: {}\n", "inputs:\n  files: {type: work-list}\n").replace(
+        "  done_work: {type: string, description: what was done}",
+        "  done_work: {type: string, description: what was done}\n  files: {type: work-list}",
+    ).replace("exits: [done, failed]\n", f"exits: [done, failed]\ntodo: {todo}\n"))
+
+
+def test_todo_from_must_name_a_work_list_input(broken):
+    _with_files(broken, "{from: done_work}")
+    with pytest.raises(InstanceError, match=r"nodes/plain\.md.*todo.*done_work"):
+        load(broken.root)
+
+
+def test_todo_to_must_name_a_work_list_output(broken):
+    _with_files(broken, "{to: done_work}")
+    with pytest.raises(InstanceError, match=r"nodes/plain\.md.*todo.*done_work"):
+        load(broken.root)
+
+
+def test_todo_may_give_from_or_to_alone(broken):
+    _with_files(broken, "{to: files}")
+    node = load(broken.root).nodes["plain"]
+    assert (node.todo, node.todo_from, node.todo_to) == (True, None, "files")
