@@ -15,7 +15,29 @@
       "type": "string"
     },
     "inputs": {
-      "type": "object"
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "type": {
+                "const": "work-list"
+              }
+            }
+          }
+        ]
+      }
     },
     "outputs": {
       "type": "object"

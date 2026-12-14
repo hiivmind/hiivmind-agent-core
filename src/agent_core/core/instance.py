@@ -11,6 +11,7 @@ from jsonschema import Draft202012Validator
 from yaml.constructor import ConstructorError
 
 from agent_core.contracts.resources import ResourceSource
+from agent_core.contracts.worklist import ITEMS_SCHEMA
 from agent_core.contracts.topology import (
     END,
     Check,
@@ -42,6 +43,8 @@ class NodeDef:
     body: str
     shows: tuple[str, ...]            # the outputs told to the person when the node ends (SHOW-1, SHOW-2)
     todo: bool                        # it keeps a todo list, and is offered the `todo` verb (WL-10)
+    work_list_inputs: frozenset[str]  # the inputs declared `type: work-list` (WL-5)
+    work_list_outputs: frozenset[str] # the outputs declared `type: work-list`, checked against the item list's schema
     # The checks of the outputs `exit` carries, built once here (JOB-7a, CD-11): with `done`, and with another outcome,
     # which may carry a `reason` and need not give every output.
     outputs_on_done: Draft202012Validator = field(compare=False, repr=False)
@@ -152,6 +155,15 @@ def _node(resources: ResourceSource, name: str, file: str) -> NodeDef:
         raise InstanceError(f"{file}: the frontmatter must be a mapping")
     _validate(front, "node", file)
     inputs, outputs = front.get("inputs") or {}, front.get("outputs") or {}
+    work_list_inputs = frozenset(name for name, doc in inputs.items() if isinstance(doc, dict))   # the schema allows only `work-list`
+    work_list_outputs = frozenset(
+        name for name, schema in outputs.items() if isinstance(schema, dict) and schema.get("type") == "work-list"
+    )
+    outputs = {
+        name: {**ITEMS_SCHEMA, **({"description": schema["description"]} if "description" in schema else {})}
+        if name in work_list_outputs else schema
+        for name, schema in outputs.items()
+    }
     shows = tuple(front.get("shows") or ())
     for output in shows:
         if output not in outputs:
@@ -171,6 +183,8 @@ def _node(resources: ResourceSource, name: str, file: str) -> NodeDef:
         body=body,
         shows=shows,
         todo=front.get("todo", False),
+        work_list_inputs=work_list_inputs,
+        work_list_outputs=work_list_outputs,
         outputs_on_done=_outputs(outputs, done=True),
         outputs_otherwise=_outputs(outputs, done=False),
     )

@@ -18,6 +18,7 @@ class HarnessReason(StrEnum):
     UNKNOWN_PLACEHOLDER = "unknown_placeholder"
     PRECONDITION_UNMET = "precondition_unmet"
     NO_TRANSITION = "no_transition"
+    INVALID_INPUT = "invalid_input"   # a work-list input that is not a work list (WL-5)
 
 
 @dataclass(frozen=True)

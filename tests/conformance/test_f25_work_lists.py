@@ -2,7 +2,7 @@
 
 import pytest
 
-from agent_core.contracts.events import NodeEnded, NodeStarted, ToolReturned, WorkListChanged
+from agent_core.contracts.events import ModelRequested, NodeEnded, NodeStarted, ToolReturned, WorkListChanged
 
 EXIT = [["exit", {"outcome": "done", "outputs": {"note": "n"}}]]
 THREE = {"op": "set", "items": [{"id": "a", "content": "A"}, {"id": "b", "content": "B"}, {"id": "c", "content": "C"}]}
@@ -130,3 +130,75 @@ async def test_a_node_run_ends_with_its_list(harness, with_todo):   # final revi
     await h.nodes.run("record")
     [ended] = [e for e in h.events.record() if isinstance(e, NodeEnded)]
     assert [i["id"] for i in ended.todos] == ["a", "b", "c"]
+
+
+# --- phase 2: a work list handed between nodes (WL-5) ---------------------------------------------------------------
+
+RECORD_FILES = """---
+name: record
+description: Record a note and hand a list of files on.
+inputs:
+  files: {type: work-list, description: the files to record}
+outputs:
+  note: {type: string, description: the note recorded}
+  files: {type: work-list, description: the files recorded}
+exits: [done, failed]
+allowed-tools: []
+---
+# Record
+
+Files: {{input.files}}.
+
+## Steps
+
+1. EXIT `done`.
+"""
+TWO = [{"id": "a", "content": "A", "status": "pending"}, {"id": "b", "content": "B", "status": "pending"}]
+
+
+@pytest.fixture
+def with_files(copied):
+    (copied / "nodes" / "record.md").write_text(RECORD_FILES)
+    return copied
+
+
+def failed_exits(h) -> list[str]:
+    return [e.text for e in h.events.record() if isinstance(e, ToolReturned) and e.call.name == "exit"]
+
+
+@pytest.mark.feature("F25")
+async def test_an_exit_with_a_malformed_work_list_output_is_returned_for_correction(harness, with_files):
+    h = harness({"record": [
+        [["exit", {"outcome": "done", "outputs": {"note": "n", "files": [{"id": "a"}]}}]],
+        [["exit", {"outcome": "done", "outputs": {"note": "n", "files": TWO}}]],
+    ]}, instance=with_files)
+    outcome = await h.nodes.run("record", {"files": TWO})
+    refused, _ = failed_exits(h)
+    assert "files" in refused and outcome.exit == "done"
+
+
+NOT_LISTS = {
+    "a string": "a.md, b.md",
+    "two items of one id": [TWO[0], TWO[0]],
+    "an item without content": [{"id": "a", "status": "pending"}],
+    "a status outside the five": [{"id": "a", "content": "A", "status": "finished"}],
+}
+
+
+@pytest.mark.feature("F25")
+@pytest.mark.parametrize("case", NOT_LISTS)
+async def test_a_malformed_work_list_input_fails_the_node_before_a_model_call(harness, with_files, case):
+    h = harness({"record": [[["exit", {"outcome": "done", "outputs": {"note": "n", "files": TWO}}]]]}, instance=with_files)
+    outcome = await h.nodes.run("record", {"files": NOT_LISTS[case]})
+    assert (outcome.exit, outcome.reason) == ("failed", "invalid_input")
+    assert "`files`" in outcome.detail["message"]
+    assert not [e for e in h.events.record() if isinstance(e, ModelRequested)]
+
+
+@pytest.mark.feature("F25")
+async def test_a_work_list_input_is_filled_as_its_lines(harness, with_files):
+    h = harness({"record": [[["exit", {"outcome": "done", "outputs": {"note": "n", "files": TWO}}]]]}, instance=with_files)
+    await h.nodes.run("record", {"files": TWO})
+    [first, *_] = [e for e in h.events.record() if isinstance(e, ModelRequested)]
+    [instructions] = [p for p in first.parts if p.kind == "instructions"]
+    assert "Files: todo list (0 of 2 done):\n[pending] a: A\n[pending] b: B." in instructions.text

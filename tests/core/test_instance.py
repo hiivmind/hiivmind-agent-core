@@ -304,3 +304,26 @@ def test_shows_names_an_output_whose_schema_is_not_a_mapping(broken_sequences, s
     with pytest.raises(InstanceError) as e:
         load(broken_sequences.root)
     assert str(e.value) == "nodes/graph.md: `shows` names `result`, which is not a string output"
+
+
+def test_a_work_list_output_is_checked_against_the_item_schema(broken):   # WL-5
+    path = broken.root / "nodes" / "plain.md"
+    path.write_text(path.read_text().replace("  done_work: {type: string, description: what was done}",
+                                             "  files: {type: work-list, description: the files}"))
+    node = load(broken.root).nodes["plain"]
+    good = {"files": [{"id": "a", "content": "A", "status": "pending"}]}
+    assert node.outputs_on_done.is_valid(good)
+    assert not node.outputs_on_done.is_valid({"files": [{"id": "a"}]})
+    assert node.work_list_outputs == frozenset({"files"}) and node.work_list_inputs == frozenset()
+
+
+def test_an_input_may_be_a_mapping_with_a_type(broken):   # WL-5
+    broken.frontmatter("plain", inputs="{files: {type: work-list, description: the files}}")
+    node = load(broken.root).nodes["plain"]
+    assert node.work_list_inputs == frozenset({"files"}) and node.contract.inputs == ("files",)
+
+
+def test_an_unknown_type_on_an_input_is_refused(broken):
+    broken.frontmatter("plain", inputs="{files: {type: number, description: the files}}")
+    with pytest.raises(InstanceError, match=r"nodes/plain\.md.*files"):
+        load(broken.root)
