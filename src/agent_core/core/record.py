@@ -5,7 +5,7 @@ from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from agent_core.contracts.events import Event, ModelRequested, ModelResponded, NodeStarted, RequestPart
+from agent_core.contracts.events import Event, ModelRequested, ModelResponded, NodeStarted, RequestPart, WorkListChanged
 from agent_core.contracts.facade import RunRecord
 from agent_core.contracts.unit import UnitResult
 from agent_core.contracts.values import NodeNote, Usage
@@ -39,10 +39,12 @@ def notes(events: Iterable[Event], labels: Collection[str]) -> tuple[NodeNote, .
     """The note of each node run in `labels` that started, in that order: where each part of its instructions came from
     and how long it was, the tools it was offered, how many model calls it made and what they cost. A request is not
     kept: the note holds the kind and the length of each part of each request, and where the parts of the node's
-    instructions came from and how long they were, never what any of them said (Q4)."""
+    instructions came from and how long they were, never what any of them said (Q4). It keeps the node run's todo list as
+    it last was (WL-9)."""
     started: dict[str, NodeStarted] = {}
     responses: dict[str, list[Usage]] = {}
     requests: dict[str, list[tuple[tuple[str, int], ...]]] = {}
+    todos: dict[str, tuple] = {}
     for event in events:
         if isinstance(event, NodeStarted):
             started[event.label] = event
@@ -50,6 +52,8 @@ def notes(events: Iterable[Event], labels: Collection[str]) -> tuple[NodeNote, .
             requests.setdefault(event.label, []).append(tuple((p.kind, _length(p)) for p in event.parts))
         elif isinstance(event, ModelResponded):
             responses.setdefault(event.label, []).append(event.response.usage)
+        elif isinstance(event, WorkListChanged):
+            todos[event.label] = event.items
     found = []
     for label in labels:
         if label not in started:   # the node did not start: no model was called for it
@@ -58,7 +62,7 @@ def notes(events: Iterable[Event], labels: Collection[str]) -> tuple[NodeNote, .
         usage = Usage(_total([u.sent for u in used]), _total([u.cache_read for u in used]), _total([u.cache_written for u in used]))
         found.append(NodeNote(
             label, started[label].node, started[label].parts, started[label].tools, len(used), usage,
-            tuple(requests.get(label, ())),
+            tuple(requests.get(label, ())), todos.get(label),
         ))
     return tuple(found)
 

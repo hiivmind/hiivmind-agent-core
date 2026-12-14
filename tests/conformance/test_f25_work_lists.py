@@ -2,7 +2,7 @@
 
 import pytest
 
-from agent_core.contracts.events import NodeStarted, ToolReturned
+from agent_core.contracts.events import NodeStarted, ToolReturned, WorkListChanged
 
 EXIT = [["exit", {"outcome": "done", "outputs": {"note": "n"}}]]
 THREE = {"op": "set", "items": [{"id": "a", "content": "A"}, {"id": "b", "content": "B"}, {"id": "c", "content": "C"}]}
@@ -103,3 +103,22 @@ async def test_the_list_is_not_a_fact(harness, with_todo):
     outcome = await h.nodes.run("record")
     got = [e.text for e in h.events.record() if isinstance(e, ToolReturned) and e.call.name == "state_get"]
     assert got == ["not set"] and outcome.outputs == {"note": "n"}
+
+
+@pytest.mark.feature("F25")
+async def test_each_change_emits_one_event_with_its_changed_items(harness, with_todo):   # WL-9
+    h = harness({"record": [
+        [["todo", THREE]],
+        [["todo", {"op": "add", "items": [{"id": "a", "content": "again"}]}]],
+        [["todo", {"op": "update", "items": [{"id": "b", "status": "in_progress"}]}]],
+        EXIT,
+    ]}, instance=with_todo)
+    outcome = await h.nodes.run("record")
+    events = h.events.record()
+    changes = [e for e in events if isinstance(e, WorkListChanged)]
+    calls = [e.call.id for e in events if isinstance(e, ToolReturned) and e.call.name == "todo" and not e.error]
+    assert [(e.label, e.node, e.list) for e in changes] == [("record#1", "record", "todo")] * 2
+    assert [[i["id"] for i in e.changed] for e in changes] == [["a", "b", "c"], ["b"]]
+    assert changes[1].changed[0]["status"] == "in_progress" and changes[1].counts["in_progress"] == 1
+    assert [e.op.rsplit("/", 1)[1] for e in changes] == calls
+    assert outcome.notes[0].todos == changes[1].items   # the record keeps the node run's last list

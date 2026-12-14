@@ -204,7 +204,7 @@ def get(key):
 
 
 def test_the_verbs_each_have_a_spec_and_three_must_be_alone():
-    assert [v.name for v in VERBS] == ["enter", "exit", "ask", "state_set", "state_get", "load"]
+    assert [v.name for v in VERBS] == ["enter", "exit", "ask", "state_set", "state_get", "todo", "load"]
     assert all(spec.name == name and spec.description and spec.schema["type"] == "object" for name, spec in SPECS.items())
     assert {v.name for v in VERBS if v.alone} == {"ask", "enter", "exit"}
 

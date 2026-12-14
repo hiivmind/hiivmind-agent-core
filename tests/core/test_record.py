@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from agent_core.contracts.events import ModelRequested, ModelResponded, NodeEnded, NodeStarted, RequestPart
+from agent_core.contracts.events import ModelRequested, ModelResponded, NodeEnded, NodeStarted, RequestPart, WorkListChanged
 from agent_core.contracts.facade import RunRecord
 from agent_core.contracts.unit import UnitResult
 from agent_core.contracts.values import Message, ModelResponse, NodeNote, Usage
@@ -65,6 +65,18 @@ def test_a_note_keeps_the_kind_and_length_of_each_part_of_each_request_and_never
 def test_a_run_with_no_request_has_none():
     [note] = notes((started("scan#1"),), ["scan#1"])
     assert note.requests == ()
+
+
+def changed(label, items):
+    return WorkListChanged(label, "scan", "todo", {}, (), items, f"t/{label}")
+
+
+def test_the_record_keeps_the_last_state_of_a_node_runs_list():   # WL-9
+    first = ({"id": "a", "content": "A", "status": "pending"},)
+    last = ({"id": "a", "content": "A", "status": "done"},)
+    events = (started("scan#1"), changed("scan#1", first), started("scan#2"), changed("scan#1", last))
+    one, two = notes(events, ["scan#1", "scan#2"])
+    assert (one.todos, two.todos) == (last, None)   # a run that kept no list has none
 
 
 def test_a_failed_result_is_kept_as_the_node_with_what_the_result_said():  # JOB-9a

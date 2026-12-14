@@ -13,10 +13,10 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 from pydantic import BaseModel, Field, ValidationError, WithJsonSchema
 
 from agent_core.contracts.errors import ToolError
-from agent_core.contracts.events import EventSink, NodeEnded
+from agent_core.contracts.events import EventSink, NodeEnded, WorkListChanged
 from agent_core.contracts.person import Person, Question
 from agent_core.contracts.policy import CallResult, Ending, NodeState, Review, StateUpdate
-from agent_core.contracts.worklist import Item, Status, lines
+from agent_core.contracts.worklist import Item, Status, counts, lines
 from agent_core.contracts.resources import ResourceSource
 from agent_core.contracts.tools import ToolSource
 from agent_core.contracts.unit import UnitResult
@@ -151,7 +151,7 @@ class NodePolicy:
                     args = verb.args.model_validate(args).model_dump()
                 except ValidationError as e:  # the model's to correct, as a wrong outcome is (Q3)
                     return CallResult(argument_errors(name, e), error=True)
-            return await verb.body(self, args, state)
+            return await verb.body(self, args, state, call.id)
         if name in self._functions:
             return await self._function(self._functions[name], args, state)
         return await self._server(name, args)
@@ -245,7 +245,7 @@ class QuietPolicy:
 # --- the verbs ------------------------------------------------------------------------------------------------
 
 
-async def _ask(policy: NodePolicy, args: dict, state: NodeState) -> CallResult:
+async def _ask(policy: NodePolicy, args: dict, state: NodeState, call: str) -> CallResult:
     question = args["question"]
     if policy._session is not None:   # saved before it is put, so that a restart asks it again (ST-1)
         policy._session.pending(policy._thread, question)
@@ -258,17 +258,17 @@ async def _ask(policy: NodePolicy, args: dict, state: NodeState) -> CallResult:
     return CallResult(answer)
 
 
-async def _state_set(policy: NodePolicy, args: dict, state: NodeState) -> CallResult:
+async def _state_set(policy: NodePolicy, args: dict, state: NodeState, call: str) -> CallResult:
     key, value = args["key"], args["value"]
     return CallResult(f"recorded {key} = {json.dumps(value)}", update=policy._update([(key, value)]))
 
 
-async def _state_get(policy: NodePolicy, args: dict, state: NodeState) -> CallResult:
+async def _state_get(policy: NodePolicy, args: dict, state: NodeState, call: str) -> CallResult:
     seen = _view(state)
     return CallResult(json.dumps(seen[args["key"]]) if args["key"] in seen else "not set")
 
 
-async def _load(policy: NodePolicy, args: dict, state: NodeState) -> CallResult:
+async def _load(policy: NodePolicy, args: dict, state: NodeState, call: str) -> CallResult:
     try:
         return CallResult(policy._resources.read(args["path"]))
     except (OSError, ValueError) as e:
@@ -304,14 +304,22 @@ def _changed(op: str, given: list[dict], items: list[Item]) -> list[Item] | str:
     return new
 
 
-async def _todo(policy: NodePolicy, args: dict, state: NodeState) -> CallResult:
-    new = _changed(args["op"], args["items"], state.get("todos") or [])
+async def _todo(policy: NodePolicy, args: dict, state: NodeState, call: str) -> CallResult:
+    """Change the node's todo list; a change is emitted with its op, `<thread>/<call id>` (WL-9)."""
+    before = state.get("todos") or []
+    new = _changed(args["op"], args["items"], before)
     if isinstance(new, str):
         return CallResult(f"error: {new}; nothing changed", error=True)
+    if new != before:
+        given = {each["id"] for each in args["items"]}
+        policy._events.emit(WorkListChanged(
+            policy.label, policy.node, "todo", counts(new), tuple(i for i in new if i["id"] in given), tuple(new),
+            f"{policy._thread}/{call}",
+        ))
     return CallResult(lines(new), update=StateUpdate(todos=new))
 
 
-async def _exit(policy: NodePolicy, args: dict, state: NodeState) -> CallResult:
+async def _exit(policy: NodePolicy, args: dict, state: NodeState, call: str) -> CallResult:
     outcome, outputs = args.get("outcome"), args.get("outputs") or {}
     definition = policy.definition
     contract = definition.contract
@@ -390,7 +398,7 @@ class Verb:
     alone: bool  # must be the only call in a response (VERB-6)
     in_job: bool  # offered to a job's node
     checked: bool  # its arguments are validated before the body runs; `exit` checks its own (CD-7)
-    body: Callable[[NodePolicy, dict, NodeState], Awaitable[CallResult]] | None  # None: the routing run's (core/routing.py)
+    body: Callable[[NodePolicy, dict, NodeState, str], Awaitable[CallResult]] | None  # its last argument is the call's id; None: the routing run's (core/routing.py)
 
 
 VERBS: tuple[Verb, ...] = (
